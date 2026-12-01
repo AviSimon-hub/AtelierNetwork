@@ -2,17 +2,11 @@
 // Pages:  #/creators          creator search (sidebar tag filter + results)
 //         #/creators/:id      creator profile
 //         #/jobs              job listings (location + tag filters)
-//
-// Server (370Server.cpp) routes used, exactly as they exist:
-//   GET  /api/hello -> { "message": "Hello from C++" }
-//   POST /api/add   -> { "sum": ... }   (not needed by these pages yet)
-// The server has no creator or job routes yet, so that data lives here in the browser
-// and resets when the page is refreshed.
 
 // ===================== Settings =====================
 
 // Served by 370Server from ./public -> same site, use relative URLs.
-// Opened straight from a file (file://) -> talk to the server directly (its CORS allows it).
+// Opened straight from a file (file://) -> talk to the server directly.
 const API_BASE = location.protocol === "file:" ? "http://localhost:8080" : "";
 
 // Tags are hardcoded: everyone picks from this one list (same list as the home page)
@@ -224,7 +218,7 @@ let jobs = [
 ];
 let nextJobId = 100;
 
-// Organizations (account type "organization"). Organization pages aren't built yet.
+// Organizations (account type "organization"). Feri is building Organization page.
 const organizations = [
   {
     id: "northside-venue", name: "Northside Venue", location: "Los Angeles, CA",
@@ -717,7 +711,7 @@ function renderProfilePage(creatorId) {
       el("section", { className: "profile-section" },
         el("h2", {}, "about"),
         el("p", {}, creator.about),
-        // Contact field replaces messaging
+        // Contact field replaced messaging
         el("p", {},
           el("strong", {}, "Contact: "),
           el("a", { href: `mailto:${creator.contactEmail}` }, creator.contactEmail)
@@ -983,7 +977,7 @@ function renderJobRow(job) {
   );
 }
 
-// Poster's current name and contact email (from their profile when they have one)
+// Poster's current name and contact email
 function posterName(job) {
   const profile = findProfile(job.postedBy);
   return profile ? profile.name : job.postedByName;
@@ -995,7 +989,7 @@ function contactLink(job) {
   return `mailto:${email}?subject=${encodeURIComponent("Re: " + job.title)}`;
 }
 
-// "Name · Location · Pay", where the name links to the poster's profile if they have one
+// "Name · Location · Pay", where the name links to the poster's profile
 function jobMeta(job, className = "job-meta") {
   const poster = creators.find((c) => c.id === job.postedBy);
   const name = poster
