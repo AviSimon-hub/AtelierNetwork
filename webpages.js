@@ -1,0 +1,2072 @@
+// Atelier Network — plain JavaScript version (no React).
+// Pages:  #/creators          creator search (sidebar tag filter + results)
+//         #/creators/:id      creator profile
+//         #/jobs              job listings (location + tag filters)
+
+// ===================== Settings =====================
+
+// Served by 370Server from ./public -> same site, use relative URLs.
+// Opened straight from a file (file://) -> talk to the server directly.
+const API_BASE = location.protocol === "file:" ? "http://localhost:8080" : "";
+
+// Tags are hardcoded: everyone picks from this one list (same list as the home page)
+const TAGS = [
+  "art", "digital art", "drummer", "game developer", "game development", "games",
+  "music", "musician", "producer", "sound engineer", "traditional art", "writing",
+];
+const MAX_JOB_TAGS = 3;
+
+const LISTING_TYPES = {
+  hiring: { label: "Hiring", badge: "badge-orange" },
+  "for-hire": { label: "For hire", badge: "badge-green" },
+};
+
+const MAX_MEDIA = 6;                       // images + audio tracks per portfolio work
+const MAX_IMAGE_MB = 5;                    // largest image file allowed
+const MAX_AUDIO_MB = 20;                   // largest audio file allowed
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "gif", "webp"];
+const AUDIO_TYPES = [
+  "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/ogg",
+  "audio/mp4", "audio/x-m4a", "audio/aac", "audio/flac", "audio/x-flac", "audio/webm",
+];
+const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "aac", "flac", "webm"];
+const MAX_PROFILE_TAGS = 5;
+const MIN_PASSWORD = 8;
+const AVATAR_COLORS = ["#7442b8", "#0a86c4", "#e8481c", "#4f7f00", "#8a5a44", "#6d597a"];
+
+// ===================== Demo audio =====================
+// The sample musicians need something to play, so this builds short WAV tunes in the browser.
+// Real tracks come from uploads. (Frequencies are notes in Hz; 0 = a rest.)
+function makeDemoTrack(notes, noteSeconds = 0.32) {
+  const rate = 22050;
+  const perNote = Math.floor(rate * noteSeconds);
+  const samples = new Int16Array(perNote * notes.length);
+  notes.forEach((freq, n) => {
+    for (let i = 0; i < perNote; i++) {
+      const t = i / rate;
+      const fade = Math.min(1, i / 300) * Math.max(0, 1 - i / perNote); // soft attack, fade out
+      const wave = freq ? Math.sin(2 * Math.PI * freq * t) + 0.3 * Math.sin(4 * Math.PI * freq * t) : 0;
+      samples[n * perNote + i] = wave * fade * 9000;
+    }
+  });
+  // 44-byte WAV header + 16-bit mono samples
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const text = (offset, str) => [...str].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
+  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, samples.length * 2, true);
+  new Int16Array(buffer, 44).set(samples);
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
+// ===================== Data =====================
+
+const creators = [
+  {
+    id: "maya-rivera", name: "Maya Rivera", color: "#7442b8",
+    location: "San Diego, CA", available: true,
+    tags: ["art", "traditional art", "digital art"],
+    about: "Illustrator and printmaker working mostly in ink and linocut. Open to editorial and book cover commissions.",
+    contactEmail: "maya@example.com",
+    works: [
+      {
+        id: "w1", title: "Harbor at Dusk", tag: "traditional art",
+        description: "Gouache study of the harbor at sunset.",
+        media: [
+          { id: "m1", alt: "Orange and purple sky over boats in a harbor", color: "#f4a261" },
+          { id: "m2", alt: "Close-up of brushwork on the water", color: "#e76f51" },
+        ],
+      },
+      {
+        id: "w2", title: "Fern Study", tag: "traditional art",
+        description: "Botanical ink drawing of a sword fern.",
+        media: [{ id: "m3", alt: "Detailed green ink drawing of a fern", color: "#2a9d8f" }],
+      },
+      {
+        id: "w3", title: "City at Night", tag: "digital art",
+        description: "Digital painting series of downtown San Diego.",
+        media: [
+          { id: "m4", alt: "Dark blue city skyline with glowing windows", color: "#264653" },
+          { id: "m5", alt: "Street corner lit by a neon sign", color: "#8ab17d" },
+          { id: "m6", alt: "Trolley crossing a rainy street", color: "#457b9d" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "jonah-park", name: "Jonah Park", color: "#0a86c4",
+    location: "San Diego, CA", available: true,
+    tags: ["musician", "producer", "sound engineer"],
+    about: "Guitarist and home-studio producer. Available for session work, mixing, and live sound.",
+    contactEmail: "jonah@example.com",
+    works: [
+      {
+        id: "w7", title: "Late Night Demos", tag: "producer",
+        description: "Two short sketches recorded at home. Demo tracks for this sample site.",
+        media: [
+          {
+            id: "m11", kind: "audio", alt: "Slow, gentle melody rising and falling",
+            src: makeDemoTrack([262, 330, 392, 523, 392, 330, 262, 0]),
+          },
+          {
+            id: "m12", kind: "audio", alt: "Bright, bouncy melody that climbs up the scale",
+            src: makeDemoTrack([392, 440, 494, 523, 587, 659, 698, 784], 0.22),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "priya-nair", name: "Priya Nair", color: "#e8481c",
+    location: "Oceanside, CA", available: true,
+    tags: ["game developer", "games", "digital art"],
+    about: "Indie game developer focused on pixel art and character design.",
+    contactEmail: "priya@example.com",
+    works: [
+      {
+        id: "w4", title: "Forest Spirits", tag: "game development",
+        description: "Character sheet for an indie game pitch.",
+        media: [{ id: "m7", alt: "Three glowing forest creatures in a lineup", color: "#8ab17d" }],
+      },
+    ],
+  },
+  {
+    id: "luis-ortega", name: "Luis Ortega", color: "#8a5a44",
+    location: "Los Angeles, CA", available: false,
+    tags: ["drummer", "musician", "music"],
+    about: "Touring drummer and percussion teacher. Booked through spring, open to summer dates.",
+    contactEmail: "luis@example.com",
+    works: [
+      {
+        id: "w5", title: "Live at the Casbah", tag: "music",
+        description: "Photos and clips from a sold-out hometown show.",
+        media: [
+          { id: "m8", alt: "Drummer on stage under red lights", color: "#9d0208" },
+          { id: "m9", alt: "Crowd with raised hands in front of the stage", color: "#e9c46a" },
+          {
+            id: "m13", kind: "audio", alt: "Short rhythmic riff with a low, punchy melody",
+            src: makeDemoTrack([110, 0, 110, 147, 0, 110, 165, 147], 0.18),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "hana-sato", name: "Hana Sato", color: "#4f7f00",
+    location: "Remote", available: true,
+    tags: ["writing"],
+    about: "Writer and editor for zines, art books, and exhibition catalogs.",
+    contactEmail: "hana@example.com",
+    works: [],
+  },
+  {
+    id: "dev-okafor", name: "Dev Okafor", color: "#6d597a",
+    location: "San Marcos, CA", available: true,
+    tags: ["game development", "games", "art"],
+    about: "Game artist making environments and UI for small studios.",
+    contactEmail: "dev@example.com",
+    works: [
+      {
+        id: "w6", title: "Desert Level Concepts", tag: "game development",
+        description: "Environment concepts for a 2D platformer.",
+        media: [{ id: "m10", alt: "Orange sand dunes with floating stone platforms", color: "#f28482" }],
+      },
+    ],
+  },
+];
+
+let jobs = [
+  {
+    id: "j1", listingType: "hiring", title: "Graphics Programmer",
+    postedBy: "priya-nair", postedByName: "Priya Nair", location: "Remote", pay: "Exposure",
+    description: "Use a custom graphics engine to program sprites and animations for a video game.",
+    tags: ["game development", "game developer"], contactEmail: "priya@example.com", postedOn: "2026-11-12",
+  },
+  {
+    id: "j2", listingType: "for-hire", title: "Digital Artist",
+    postedBy: "dev-okafor", postedByName: "Dev Okafor", location: "San Marcos, CA", pay: "$20/hour",
+    description: "Digital artist for profile images and landscapes.",
+    tags: ["digital art", "art"], contactEmail: "dev@example.com", postedOn: "2026-11-12",
+  },
+  {
+    id: "j3", listingType: "for-hire", title: "Muralist accepting public art commissions",
+    postedBy: "maya-rivera", postedByName: "Maya Rivera", location: "San Diego, CA", pay: "Project rates",
+    description: "Available for site-specific murals, community art projects, and large-scale painted installations.",
+    tags: ["art", "traditional art"], contactEmail: "maya@example.com", postedOn: "2026-11-11",
+  },
+  {
+    id: "j4", listingType: "hiring", title: "Live Sound Engineer",
+    postedBy: "northside-venue", postedByName: "Northside Venue", location: "Los Angeles, CA", pay: "$28/hour",
+    description: "Run sound for weekend shows at a 300-person venue.",
+    tags: ["sound engineer", "music"], contactEmail: "hiring@northside.example", postedOn: "2026-11-09",
+  },
+  {
+    id: "j5", listingType: "hiring", title: "Session Drummer",
+    postedBy: "jonah-park", postedByName: "Jonah Park", location: "New York, NY", pay: "$150/session",
+    description: "Looking for a drummer for three recording sessions in January.",
+    tags: ["drummer", "music"], contactEmail: "jonah@example.com", postedOn: "2026-11-05",
+  },
+  {
+    id: "j6", listingType: "for-hire", title: "Exhibition copy and catalog editing",
+    postedBy: "hana-sato", postedByName: "Hana Sato", location: "Remote", pay: "$40/hour",
+    description: "Editing for artist statements, wall text, and exhibition catalogs.",
+    tags: ["writing"], contactEmail: "hana@example.com", postedOn: "2026-11-02",
+  },
+];
+let nextJobId = 100;
+
+// Organizations (account type "organization"). Feri is building Organization page.
+const organizations = [
+  {
+    id: "northside-venue", name: "Northside Venue", location: "Los Angeles, CA",
+    about: "300-person music venue booking local and touring acts.", contactEmail: "hiring@northside.example",
+  },
+];
+
+// ===================== Accounts (front-end only) =====================
+// IMPORTANT: 370Server has no login routes yet, so accounts are checked here in the browser.
+// This is NOT secure: real passwords must be sent to the server, hashed, and checked there.
+// When the back end adds routes (e.g. POST /api/login), replace logIn(), createAccount()
+// and changePassword() with fetch() calls; the pages won't need to change.
+//
+// Demo logins (every sample account uses the password "atelier123"):
+//   maya@example.com (creator)   hiring@northside.example (organization)
+const accounts = [
+  ...creators.map((c) => ({ email: c.contactEmail, password: "atelier123", type: "creator", profileId: c.id })),
+  { email: "hiring@northside.example", password: "atelier123", type: "organization", profileId: "northside-venue" },
+];
+
+let currentUserId = null; // profile id of whoever is logged in (null = logged out)
+
+const findAccountByEmail = (email) =>
+  accounts.find((a) => a.email.toLowerCase() === email.trim().toLowerCase());
+const currentAccount = () => accounts.find((a) => a.profileId === currentUserId) || null;
+
+// The creator or organization record for a profile id
+function findProfile(id) {
+  return creators.find((c) => c.id === id) || organizations.find((o) => o.id === id) || null;
+}
+
+// Turns "Maya Rivera" into a unique id like "maya-rivera" (or "maya-rivera-2")
+function makeProfileId(name) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
+  let id = base;
+  for (let n = 2; findProfile(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+function logIn(email, password) {
+  const account = findAccountByEmail(email);
+  if (!account || account.password !== password) return false;
+  currentUserId = account.profileId;
+  return true;
+}
+
+function logOut() {
+  currentUserId = null;
+  ui.editingJobId = null;
+  ui.jobDraft = null;
+  ui.jobErrors = {};
+  ui.confirmDeleteJobId = null;
+  ui.editingWorkId = null;
+  ui.workDraft = null;
+  ui.workErrors = {};
+  ui.notice = "";
+}
+
+function createAccount({ type, name, email, password }) {
+  const id = makeProfileId(name);
+  if (type === "creator") {
+    creators.push({
+      id, name: name.trim(), color: AVATAR_COLORS[creators.length % AVATAR_COLORS.length],
+      location: "", available: true, tags: [], about: "", contactEmail: email.trim(), works: [],
+    });
+  } else {
+    organizations.push({ id, name: name.trim(), location: "", about: "", contactEmail: email.trim() });
+  }
+  accounts.push({ email: email.trim(), password, type, profileId: id });
+  currentUserId = id;
+}
+
+// ===================== Page state =====================
+// Anything that changes what's on screen lives here. Change it, then call render().
+
+const ui = {
+  // Creator search
+  creatorQuery: "",
+  creatorTag: "All",
+  tagFilterText: "",
+  // Creator profile
+  openWorkId: null,
+  editingWorkId: null,
+  confirmDeleteWorkId: null,
+  // Jobs
+  jobQuery: "",
+  jobTag: "All",
+  jobLocation: "All",
+  locationFilterText: "",
+  // Login / account
+  authTab: "login",     // "login" or "create"
+  authErrors: {},
+  authDraft: {},
+  notice: "",           // one-time success message shown on the next page drawn
+  profileErrors: {},
+  workDraft: null,
+  workErrors: {},
+  passwordErrors: {},
+  editingJobId: null,   // null = posting a new job
+  jobDraft: null,       // form values kept between renders
+  jobErrors: {},
+  confirmDeleteJobId: null,
+};
+
+const EMPTY_JOB = {
+  listingType: "hiring", title: "", location: "", pay: "", description: "", tags: [],
+};
+
+// ===================== Small helpers =====================
+
+// el("p", { className: "muted" }, "Hello") builds <p class="muted">Hello</p>.
+// Text is always added with textContent, so user input can never inject HTML.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === "className") node.className = value;
+    else if (key === "style") Object.assign(node.style, value);
+    else if (key in node && typeof value !== "string") node[key] = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const plural = (n, word) => `${n} ${n === 1 ? word : word + "s"}`;
+const initials = (name) => name.split(" ").map((part) => part[0]).join("");
+
+// "2026-11-12" -> "11/12/2026"
+function formatDate(iso) {
+  const [y, m, d] = iso.split("-");
+  return `${m}/${d}/${y}`;
+}
+
+function breadcrumb(...crumbs) {
+  const items = [el("a", { href: "#/creators" }, "home")];
+  crumbs.forEach((c) => {
+    items.push(" › ");
+    items.push(c.href ? el("a", { href: c.href }, c.label) : el("span", { "aria-current": "page" }, c.label));
+  });
+  return el("nav", { className: "breadcrumb", "aria-label": "Breadcrumb" }, items);
+}
+
+function resultsBar(title, count, extra) {
+  return el("div", { className: "results-bar" },
+    el("h1", { tabindex: "-1" }, title),
+    el("p", { className: "results-count", "aria-live": "polite" }, count),
+    extra
+  );
+}
+
+// A sidebar filter button. aria-pressed tells screen readers which one is selected.
+function filterButton(label, selected, onClick, count) {
+  return el("li", {},
+    el("button", { type: "button", className: "filter-btn", "aria-pressed": String(selected), onClick },
+      el("span", {}, label),
+      count !== undefined && el("span", { className: "count-badge", "aria-label": `${count} results` }, count)
+    )
+  );
+}
+
+// Profile photo if the creator uploaded one, otherwise a colored square with initials.
+// alt="" because the person's name is always written right next to it.
+function avatarBox(creator, className) {
+  if (creator.photo) {
+    return el("div", { className },
+      el("img", { src: creator.photo, alt: "", className: "avatar-img" })
+    );
+  }
+  return el("div", { className, style: { background: creator.color }, "aria-hidden": "true" }, initials(creator.name));
+}
+
+// ----- Image uploads (front-end only) -----
+// 370Server has no upload route yet, so images stay in this browser tab (they reset on refresh).
+// URL.createObjectURL gives the <img> a temporary address for the chosen file.
+// Later: send the file to the server with fetch + FormData and store the URL it returns.
+// Works out whether a file is an image or audio (by type, or by extension when the browser
+// doesn't report a type), and checks its size. Returns { kind, error }.
+function checkMediaFile(file, allowAudio = true) {
+  const ext = file.name.split(".").pop().toLowerCase();
+  const isImage = IMAGE_TYPES.includes(file.type) || (!file.type && IMAGE_EXTENSIONS.includes(ext));
+  const isAudioFile = allowAudio &&
+    (AUDIO_TYPES.includes(file.type) || ((!file.type || file.type.startsWith("audio/")) && AUDIO_EXTENSIONS.includes(ext)));
+
+  if (isImage) {
+    if (file.size > MAX_IMAGE_MB * 1024 * 1024) return { error: `“${file.name}” is larger than ${MAX_IMAGE_MB} MB.` };
+    return { kind: "image" };
+  }
+  if (isAudioFile) {
+    if (file.size > MAX_AUDIO_MB * 1024 * 1024) return { error: `“${file.name}” is larger than ${MAX_AUDIO_MB} MB.` };
+    return { kind: "audio" };
+  }
+  return {
+    error: allowAudio
+      ? `“${file.name}” isn't a supported image (JPG, PNG, GIF, WebP) or audio file (MP3, WAV, OGG, M4A, FLAC).`
+      : `“${file.name}” isn't a JPG, PNG, GIF or WebP image.`,
+  };
+}
+
+const isAudio = (m) => m.kind === "audio";
+const imagesOf = (work) => work.media.filter((m) => !isAudio(m));
+const tracksOf = (work) => work.media.filter(isAudio);
+
+// "3 images · 2 tracks"
+function mediaSummary(media) {
+  const images = media.filter((m) => !isAudio(m)).length;
+  const tracks = media.filter(isAudio).length;
+  return [images && plural(images, "image"), tracks && plural(tracks, "track")].filter(Boolean).join(" · ") || "no files";
+}
+
+// A work's cover is its first image; audio-only works get a music tile
+function coverFor(work) {
+  return imagesOf(work)[0] || { kind: "audio", alt: `${work.title}: ${mediaSummary(work.media)}` };
+}
+
+const newMediaId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+function mediaThumb(media, className) {
+  if (media && isAudio(media)) {
+    return el("div", { className: `media audio-tile ${className}`, role: "img", "aria-label": `Audio: ${media.alt}` },
+      el("span", { className: "audio-note", "aria-hidden": "true" }, "♪"),
+      el("span", { className: "audio-bars", "aria-hidden": "true" }, el("i"), el("i"), el("i"), el("i"), el("i"))
+    );
+  }
+  // Real uploads will have a src URL; sample data uses a color block.
+  if (media.src) return el("img", { className: `media ${className}`, src: media.src, alt: media.alt });
+  return el("div", {
+    className: `media ${className}`,
+    style: { background: media.color },
+    role: "img",
+    "aria-label": media.alt,
+  });
+}
+
+// ===================== Router =====================
+
+function getRoute() {
+  const parts = (location.hash || "#/creators").replace(/^#\/?/, "").split("/");
+  return { section: parts[0] || "creators", id: parts[1] ? decodeURIComponent(parts[1]) : null };
+}
+
+function render() {
+  // Remember which control had focus so keyboard users don't lose their place
+  const focusedId = document.activeElement && document.activeElement.id;
+  const route = getRoute();
+
+  // Remove an old job pop-up before drawing (removing it does not count as "closing" it)
+  const oldDialog = document.getElementById("job-dialog");
+  if (oldDialog) oldDialog.remove();
+
+  let page;
+  if (route.section === "creators" && route.id) page = renderProfilePage(route.id);
+  else if (route.section === "creators") page = renderCreatorSearchPage();
+  else if (route.section === "jobs") page = renderJobsPage();
+  else if (route.section === "organizations") page = renderPlaceholder("organizations");
+  else if (route.section === "account") page = renderAccountPage(route.id);
+  else page = renderPlaceholder("page not found");
+
+  document.getElementById("app").replaceChildren(page);
+
+  if (route.section === "jobs" && route.id) openJobDialog(route.id);
+
+  document.querySelectorAll("[data-nav]").forEach((link) => {
+    const current = link.dataset.nav === route.section;
+    link.classList.toggle("active", current);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+
+  syncHeaderSearch(route.section === "jobs" ? "jobs" : "creators");
+
+  if (focusedId && !document.getElementById("header-search").contains(document.getElementById(focusedId))) {
+    const again = document.getElementById(focusedId);
+    if (again) again.focus();
+  }
+}
+
+let lastRoute = getRoute();
+
+window.addEventListener("hashchange", () => {
+  const route = getRoute();
+  const before = lastRoute;
+  lastRoute = route;
+
+  // Opening or closing a job pop-up keeps you where you were on the jobs list
+  const jobPopupOnly = before.section === "jobs" && route.section === "jobs";
+  if (jobPopupOnly) {
+    render();
+    if (before.id && !route.id) {
+      // Pop-up closed: put focus back on the job that was opened
+      const opener = document.getElementById(`job-open-${before.id}`);
+      if (opener) opener.focus();
+    }
+    return;
+  }
+
+  ui.openWorkId = null;
+  ui.editingWorkId = null;
+  ui.confirmDeleteWorkId = null;
+  ui.profileErrors = {};
+  ui.passwordErrors = {};
+  ui.workDraft = null;
+  ui.workErrors = {};
+  ui.confirmDeleteJobId = null;
+  window.scrollTo(0, 0);
+  render();
+  document.getElementById("app").focus({ preventScroll: true }); // screen readers start at the new page
+});
+
+// ===================== Header search =====================
+
+function fillTagOptions(section, selected) {
+  const tagSelect = document.getElementById("search-tag");
+  tagSelect.replaceChildren(
+    el("option", { value: "All" }, "all tags"),
+    ...TAGS.map((t) => el("option", { value: t }, t))
+  );
+  tagSelect.value = TAGS.includes(selected) ? selected : "All";
+}
+
+// Make the header search show what the current page is filtered by
+function syncHeaderSearch(section) {
+  document.getElementById("search-section").value = section;
+  document.getElementById("search-keyword").value = section === "jobs" ? ui.jobQuery : ui.creatorQuery;
+  fillTagOptions(section, section === "jobs" ? ui.jobTag : ui.creatorTag);
+}
+
+function setupHeaderSearch() {
+  const form = document.getElementById("header-search");
+  const sectionSelect = document.getElementById("search-section");
+
+  sectionSelect.addEventListener("change", () => fillTagOptions(sectionSelect.value, "All"));
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const keyword = document.getElementById("search-keyword").value.trim();
+    const tag = document.getElementById("search-tag").value;
+
+    if (sectionSelect.value === "jobs") {
+      ui.jobQuery = keyword;
+      ui.jobTag = tag;
+      ui.jobLocation = "All";
+    } else {
+      ui.creatorQuery = keyword;
+      ui.creatorTag = tag;
+    }
+
+    const target = `#/${sectionSelect.value}`;
+    if (location.hash === target) render();
+    else location.hash = target; // hashchange will render
+    document.getElementById("app").focus({ preventScroll: true });
+  });
+}
+
+// ===================== Creator search page =====================
+
+function searchCreators() {
+  const query = ui.creatorQuery.toLowerCase();
+  return creators.filter((c) => {
+    const matchesTag = ui.creatorTag === "All" || c.tags.includes(ui.creatorTag);
+    const text = [c.name, c.location, c.about, ...c.tags].join(" ").toLowerCase();
+    return matchesTag && (query === "" || text.includes(query));
+  });
+}
+
+function renderCreatorSearchPage() {
+  const found = searchCreators();
+
+  // Sidebar: "find a tag" box narrows the tag list without redrawing the whole page
+  const tagList = el("ul", { className: "filter-list" });
+  function updateTagList() {
+    const text = ui.tagFilterText.trim().toLowerCase();
+    const matches = TAGS.filter((t) => t.includes(text));
+    tagList.replaceChildren(
+      filterButton("all tags", ui.creatorTag === "All", () => {
+        ui.creatorTag = "All";
+        render();
+      }),
+      ...matches.map((t) =>
+        filterButton(t, ui.creatorTag === t, () => {
+          ui.creatorTag = t;
+          render();
+        }, creators.filter((c) => c.tags.includes(t)).length)
+      ),
+      ...(matches.length === 0 ? [el("li", { className: "empty-filter" }, "No tags match.")] : [])
+    );
+  }
+  updateTagList();
+
+  const sidebar = el("aside", { className: "sidebar", "aria-labelledby": "filter-title" },
+    el("h2", { id: "filter-title", className: "sidebar-title" }, "filter by tag"),
+    el("div", { className: "sidebar-section" },
+      el("label", { className: "sidebar-label", for: "find-tag" }, "Find a tag"),
+      el("input", {
+        id: "find-tag",
+        className: "sidebar-input",
+        type: "search",
+        placeholder: "try “music” or “art”",
+        value: ui.tagFilterText,
+        onInput: (e) => {
+          ui.tagFilterText = e.target.value;
+          updateTagList();
+        },
+      })
+    ),
+    tagList
+  );
+
+  const searchNote = (ui.creatorQuery || ui.creatorTag !== "All") && el("p", { className: "no-results" },
+    "Showing creators",
+    ui.creatorQuery && ` matching “${ui.creatorQuery}”`,
+    ui.creatorTag !== "All" && ` in ${ui.creatorTag}`,
+    ". ",
+    el("button", {
+      type: "button",
+      className: "btn btn-small btn-outline",
+      onClick: () => {
+        ui.creatorQuery = "";
+        ui.creatorTag = "All";
+        render();
+      },
+    }, "clear search")
+  );
+
+  const results = el("section", { className: "results", "aria-labelledby": "results-title" },
+    resultsBar("creators", plural(found.length, "result")),
+    searchNote,
+    found.length === 0
+      ? el("p", { className: "no-results" }, "No creators match your search.")
+      : el("ul", { className: "creator-grid" }, found.map(renderCreatorCard))
+  );
+  results.querySelector("h1").id = "results-title";
+
+  return el("div", {},
+    breadcrumb({ label: "creators" }),
+    el("div", { className: "layout" }, sidebar, results)
+  );
+}
+
+function renderCreatorCard(creator) {
+  return el("li", {},
+    el("a", { className: "creator-card", href: `#/creators/${encodeURIComponent(creator.id)}` },
+      el("div", { className: "creator-card-inner" },
+        avatarBox(creator, "creator-photo"),
+        el("div", { className: "creator-card-text" },
+          el("h2", { className: "creator-card-name" }, creator.name),
+          el("p", { className: "creator-roles" }, creator.tags.join(" · ")),
+          el("p", { className: "creator-location" }, creator.location),
+          creator.available && el("span", { className: "badge badge-green" }, "Available")
+        )
+      )
+    )
+  );
+}
+
+// ===================== Creator profile page =====================
+
+function renderProfilePage(creatorId) {
+  const creator = creators.find((c) => c.id === creatorId);
+  if (!creator) {
+    return el("div", {},
+      breadcrumb({ label: "creators", href: "#/creators" }, { label: "not found" }),
+      el("div", { className: "placeholder" }, el("p", { role: "alert" }, "Creator not found."))
+    );
+  }
+
+  const isOwner = creator.id === currentUserId;
+  const openWork = creator.works.find((w) => w.id === ui.openWorkId);
+
+  return el("div", {},
+    breadcrumb({ label: "creators", href: "#/creators" }, { label: creator.name }),
+    el("article", { className: "profile", "aria-labelledby": "profile-name" },
+      el("div", { className: "profile-head" },
+        avatarBox(creator, "profile-photo"),
+        el("div", {},
+          el("p", { className: "profile-kicker" }, "Creator profile"),
+          el("div", { className: "profile-name-row" },
+            el("h1", { id: "profile-name" }, creator.name),
+            creator.available && el("span", { className: "badge badge-green" }, "Available for work")
+          ),
+          el("p", { className: "profile-location" }, creator.location),
+          isOwner && el("p", {}, el("a", { href: "#/account/profile" }, "Edit your profile"))
+        )
+      ),
+
+      el("section", { className: "profile-section" },
+        el("h2", {}, "about"),
+        el("p", {}, creator.about),
+        // Contact field replaced messaging
+        el("p", {},
+          el("strong", {}, "Contact: "),
+          el("a", { href: `mailto:${creator.contactEmail}` }, creator.contactEmail)
+        )
+      ),
+
+      el("section", { className: "profile-section" },
+        el("h2", {}, "skills and tags"),
+        el("ul", { className: "chips" },
+          creator.tags.map((t) => el("li", { className: "chip" }, t))
+        )
+      ),
+
+      el("section", { className: "profile-section" },
+        el("h2", {}, "portfolio"),
+        isOwner && el("p", {}, el("a", { href: "#/account/portfolio" }, "Add or edit portfolio work")),
+        creator.works.length === 0
+          ? el("p", { className: "work-meta" }, "No portfolio media added yet.")
+          : el("ul", { className: "portfolio-grid" }, creator.works.map((w) => renderWorkCard(w))),
+        openWork && renderWorkDetail(openWork)
+      )
+    )
+  );
+}
+
+function renderWorkCard(work) {
+  return el("li", { className: "work-card" },
+    el("button", {
+      id: `work-open-${work.id}`,
+      className: "work-open",
+      "aria-label": `Open ${work.title} (${mediaSummary(work.media)})`,
+      onClick: () => {
+        ui.openWorkId = work.id;
+        render();
+        document.getElementById("work-detail-title").focus();
+      },
+    }, mediaThumb(coverFor(work), "work-cover")),
+    el("div", { className: "work-body" },
+      el("h3", {}, work.title),
+      el("p", { className: "work-meta" }, `${work.tag} · ${mediaSummary(work.media)}`)
+    )
+  );
+}
+
+// All of a work's images, shown whole (not cropped) so artwork isn't cut off.
+// Clicking an image opens it full size.
+function renderWorkDetail(work) {
+  return el("section", { className: "work-detail", "aria-labelledby": "work-detail-title" },
+    el("div", { className: "work-detail-head" },
+      el("h3", { id: "work-detail-title", tabindex: "-1" }, work.title),
+      el("button", {
+        className: "btn btn-small btn-outline",
+        onClick: () => {
+          const id = work.id;
+          ui.openWorkId = null;
+          render();
+          document.getElementById(`work-open-${id}`).focus();
+        },
+      }, "Close")
+    ),
+    el("p", { className: "work-meta" }, work.tag),
+    work.description && el("p", {}, work.description),
+    tracksOf(work).length > 0 && el("ol", { className: "track-list", "aria-label": "Audio tracks" },
+      tracksOf(work).map((m, i) =>
+        el("li", { className: "track" },
+          el("span", { className: "track-num", "aria-hidden": "true" }, i + 1),
+          el("div", { className: "track-body" },
+            el("p", { className: "track-desc", id: `track-${m.id}` }, m.alt),
+            el("audio", { controls: true, preload: "metadata", src: m.src, "aria-describedby": `track-${m.id}` })
+          )
+        )
+      )
+    ),
+    imagesOf(work).length > 0 && el("ul", { className: "media-grid" },
+      imagesOf(work).map((m, i, images) =>
+        el("li", {},
+          el("button", {
+            type: "button",
+            className: "media-open",
+            "aria-label": `View image ${i + 1} of ${images.length} full size: ${m.alt}`,
+            onClick: () => openImageViewer(work, i),
+          }, mediaThumb(m, "media-large"))
+        )
+      )
+    )
+  );
+}
+
+// Full-size image viewer with previous / next. Esc or Close shuts it.
+function openImageViewer(work, startIndex) {
+  const images = imagesOf(work);
+  let index = startIndex;
+  const frame = el("div", { className: "viewer-frame" });
+  const caption = el("p", { className: "viewer-caption", "aria-live": "polite" });
+  const prev = el("button", { type: "button", className: "btn btn-outline", onClick: () => show(index - 1) }, "‹ Previous");
+  const next = el("button", { type: "button", className: "btn btn-outline", onClick: () => show(index + 1) }, "Next ›");
+
+  function show(i) {
+    index = (i + images.length) % images.length;
+    const m = images[index];
+    frame.replaceChildren(
+      m.src
+        ? el("img", { src: m.src, alt: m.alt, className: "viewer-img" })
+        : el("div", { className: "viewer-img viewer-placeholder", style: { background: m.color }, role: "img", "aria-label": m.alt })
+    );
+    caption.textContent = `${index + 1} of ${images.length}: ${m.alt}`;
+  }
+
+  const dialog = el("dialog", { className: "viewer", "aria-label": `${work.title} images` },
+    el("div", { className: "viewer-bar" },
+      el("h2", { className: "viewer-title" }, work.title),
+      el("button", { type: "button", className: "job-dialog-close", "aria-label": "Close", onClick: () => dialog.close() }, "×")
+    ),
+    frame,
+    caption,
+    images.length > 1 && el("div", { className: "viewer-nav" }, prev, next)
+  );
+  dialog.addEventListener("keydown", (e) => {
+    if (images.length < 2) return;
+    if (e.key === "ArrowLeft") show(index - 1);
+    if (e.key === "ArrowRight") show(index + 1);
+  });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => dialog.remove());
+
+  show(index);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// ===================== Jobs page =====================
+
+function filterJobs() {
+  const query = ui.jobQuery.toLowerCase();
+  return jobs
+    .filter((job) => {
+      const text = [job.title, posterName(job), job.location, job.description, ...job.tags].join(" ").toLowerCase();
+      return (ui.jobTag === "All" || job.tags.includes(ui.jobTag))
+        && (ui.jobLocation === "All" || job.location === ui.jobLocation)
+        && (query === "" || text.includes(query));
+    })
+    .sort((a, b) => b.postedOn.localeCompare(a.postedOn));
+}
+
+function renderJobsPage() {
+  const found = filterJobs();
+  const locations = [...new Set(jobs.map((j) => j.location))].sort();
+  const usedTags = TAGS.filter((t) => jobs.some((j) => j.tags.includes(t)));
+
+  // "Type a place" narrows the location list without redrawing the whole page
+  const locationList = el("ul", { className: "filter-list scroll" });
+  function updateLocationList() {
+    const text = ui.locationFilterText.trim().toLowerCase();
+    const matches = locations.filter((loc) => loc.toLowerCase().includes(text));
+    locationList.replaceChildren(
+      ...matches.map((loc) =>
+        filterButton(loc, ui.jobLocation === loc, () => {
+          ui.jobLocation = ui.jobLocation === loc ? "All" : loc; // click again to clear
+          render();
+        })
+      ),
+      ...(matches.length === 0 ? [el("li", { className: "empty-filter" }, "No places match.")] : [])
+    );
+  }
+  updateLocationList();
+
+  const sidebar = el("aside", { className: "sidebar", "aria-labelledby": "filter-title" },
+    el("h2", { id: "filter-title", className: "sidebar-title" }, "filter jobs"),
+    el("ul", { className: "filter-list" },
+      filterButton("all jobs", ui.jobLocation === "All" && ui.jobTag === "All" && !ui.jobQuery, () => {
+        ui.jobLocation = "All";
+        ui.jobTag = "All";
+        ui.jobQuery = "";
+        render();
+      })
+    ),
+
+    el("h3", { className: "sidebar-heading" },
+      "Location", el("span", { className: "count-badge", "aria-label": `${locations.length} places` }, locations.length)
+    ),
+    el("div", { className: "sidebar-section" },
+      el("label", { className: "sidebar-label", for: "type-place" }, "Type a place"),
+      el("input", {
+        id: "type-place",
+        className: "sidebar-input",
+        type: "search",
+        value: ui.locationFilterText,
+        onInput: (e) => {
+          ui.locationFilterText = e.target.value;
+          updateLocationList();
+        },
+      })
+    ),
+    locationList,
+
+    el("h3", { className: "sidebar-heading" },
+      "Listing tag", el("span", { className: "count-badge", "aria-label": `${usedTags.length} tags` }, usedTags.length)
+    ),
+    el("ul", { className: "filter-list" },
+      usedTags.map((t) =>
+        filterButton(t, ui.jobTag === t, () => {
+          ui.jobTag = ui.jobTag === t ? "All" : t;
+          render();
+        }, jobs.filter((j) => j.tags.includes(t)).length)
+      )
+    )
+  );
+
+  // Posting and editing listings happens in My Account → Manage Jobs
+  const postButton = el("a", { className: "btn btn-orange", href: "#/account/jobs" }, "post a listing");
+
+  const results = el("section", { className: "results", "aria-labelledby": "results-title" },
+    resultsBar("jobs", plural(found.length, "result"), postButton),
+    found.length === 0
+      ? el("p", { className: "no-results" }, "No jobs match these filters.")
+      : el("ul", { className: "job-list" }, found.map(renderJobRow))
+  );
+  results.querySelector("h1").id = "results-title";
+
+  return el("div", {},
+    breadcrumb({ label: "jobs" }),
+    el("div", { className: "layout" }, sidebar, results)
+  );
+}
+
+function renderJobRow(job) {
+  const type = LISTING_TYPES[job.listingType];
+  const isOwner = job.postedBy === currentUserId;
+
+  return el("li", {
+    className: "job-row",
+    // Clicking anywhere on the post opens it, except on its own links and buttons
+    onClick: (e) => {
+      if (e.target.closest("a, button, input, label, form")) return;
+      location.hash = `#/jobs/${encodeURIComponent(job.id)}`;
+    },
+  },
+    el("div", {},
+      el("span", { className: `badge ${type.badge}` }, type.label),
+      el("p", { className: "job-date" }, el("time", { datetime: job.postedOn }, formatDate(job.postedOn)))
+    ),
+    el("div", {},
+      el("h2", { className: "job-title" },
+        // A real button so keyboard and screen reader users can open the post too
+        el("button", {
+          type: "button",
+          id: `job-open-${job.id}`,
+          className: "job-open",
+          onClick: () => { location.hash = `#/jobs/${encodeURIComponent(job.id)}`; },
+        }, job.title)
+      ),
+      jobMeta(job),
+      el("p", { className: "job-desc" }, job.description),
+      el("ul", { className: "chips", "aria-label": "Tags" },
+        el("li", { className: "chip" }, type.label.toLowerCase()),
+        job.tags.map((t) => el("li", { className: "chip" }, t))
+      ),
+      el("div", { className: "button-row" },
+        el("a", { className: "btn btn-small", href: contactLink(job) }, "Contact by email"),
+        isOwner && el("a", { className: "btn btn-small btn-outline", href: "#/account/jobs" }, "Manage your listing")
+      )
+    )
+  );
+}
+
+// Poster's current name and contact email
+function posterName(job) {
+  const profile = findProfile(job.postedBy);
+  return profile ? profile.name : job.postedByName;
+}
+
+function contactLink(job) {
+  const profile = findProfile(job.postedBy);
+  const email = profile ? profile.contactEmail : job.contactEmail;
+  return `mailto:${email}?subject=${encodeURIComponent("Re: " + job.title)}`;
+}
+
+// "Name · Location · Pay", where the name links to the poster's profile
+function jobMeta(job, className = "job-meta") {
+  const poster = creators.find((c) => c.id === job.postedBy);
+  const name = poster
+    ? el("a", { href: `#/creators/${encodeURIComponent(poster.id)}`, className: "poster-link" }, poster.name)
+    : posterName(job);
+  const rest = [job.location, job.pay].filter(Boolean);
+  return el("p", { className }, name, ...rest.map((part) => ` · ${part}`));
+}
+
+// Enlarged view of one job post, shown in a <dialog> pop-up.
+// showModal() handles the dark backdrop, Esc to close, and keeping keyboard focus inside.
+function openJobDialog(jobId) {
+  const job = jobs.find((j) => j.id === jobId);
+  if (!job) return;
+
+  const type = LISTING_TYPES[job.listingType];
+
+  const dialog = el("dialog", { id: "job-dialog", className: "job-dialog", "aria-labelledby": "job-dialog-title" },
+    el("div", { className: "job-dialog-bar" },
+      el("span", { className: `badge ${type.badge}` }, type.label),
+      el("span", { className: "job-dialog-date" },
+        "Posted ", el("time", { datetime: job.postedOn }, formatDate(job.postedOn))
+      ),
+      el("button", {
+        type: "button",
+        className: "job-dialog-close",
+        "aria-label": "Close",
+        onClick: () => dialog.close(),
+      }, "×")
+    ),
+    el("div", { className: "job-dialog-body" },
+      el("h2", { id: "job-dialog-title" }, job.title),
+      jobMeta(job, "job-dialog-meta"),
+      el("p", { className: "job-dialog-desc" }, job.description),
+      el("ul", { className: "chips", "aria-label": "Tags" },
+        el("li", { className: "chip" }, type.label.toLowerCase()),
+        job.tags.map((t) => el("li", { className: "chip" }, t))
+      ),
+      el("div", { className: "button-row" },
+        el("a", { className: "btn", href: contactLink(job) }, "Contact by email"),
+        el("button", { type: "button", className: "btn btn-outline", onClick: () => dialog.close() }, "Close")
+      )
+    )
+  );
+
+  // Closing (×, Close, Esc, or clicking the dark backdrop) goes back to #/jobs
+  dialog.addEventListener("close", () => {
+    if (getRoute().section === "jobs" && getRoute().id === job.id) location.hash = "#/jobs";
+  });
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) dialog.close(); // the click landed on the backdrop, not the content
+  });
+
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// ===================== Form helpers =====================
+
+const isEmail = (value) => /^\S+@\S+\.\S+$/.test(value.trim());
+
+// Labeled input / textarea with hint + error message, linked for screen readers.
+function formField({ label, id, name, value = "", type = "text", error, hint, multiline, placeholder, autocomplete, rows = "4" }) {
+  const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
+  const props = {
+    id, name, placeholder, autocomplete,
+    "aria-invalid": error ? "true" : "false",
+    "aria-describedby": describedBy,
+  };
+  return el("div", { className: "field" },
+    el("label", { for: id, className: "caps-label" }, label),
+    multiline ? el("textarea", { ...props, rows }, value) : el("input", { ...props, type, value }),
+    hint && el("p", { id: `${id}-hint`, className: "hint" }, hint),
+    error && el("p", { id: `${id}-error`, className: "error" }, error)
+  );
+}
+
+// Eye icon for the show/hide password button (SVG needs createElementNS)
+function eyeIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "22");
+  svg.setAttribute("height", "22");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const outline = document.createElementNS(ns, "path");
+  outline.setAttribute("d", "M1.5 12S5.5 4.5 12 4.5 22.5 12 22.5 12 18.5 19.5 12 19.5 1.5 12 1.5 12z");
+  const pupil = document.createElementNS(ns, "circle");
+  pupil.setAttribute("cx", "12");
+  pupil.setAttribute("cy", "12");
+  pupil.setAttribute("r", "3.2");
+  for (const shape of [outline, pupil]) {
+    shape.setAttribute("fill", "none");
+    shape.setAttribute("stroke", "currentColor");
+    shape.setAttribute("stroke-width", "1.8");
+    svg.append(shape);
+  }
+  return svg;
+}
+
+// Password input with a show/hide button inside it
+function passwordField({ label, id, name, error, hint, autocomplete }) {
+  const wrapper = formField({ label, id, name, type: "password", error, hint, autocomplete });
+  const input = wrapper.querySelector("input");
+  const toggle = el("button", {
+    type: "button",
+    className: "pw-toggle",
+    "aria-label": `Show ${label.toLowerCase()}`,
+    "aria-pressed": "false",
+    onClick: () => {
+      const showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      toggle.setAttribute("aria-pressed", String(!showing));
+      toggle.setAttribute("aria-label", `${showing ? "Show" : "Hide"} ${label.toLowerCase()}`);
+    },
+  }, eyeIcon());
+  const box = el("div", { className: "pw-box" });
+  input.replaceWith(box);
+  box.append(input, toggle);
+  return wrapper;
+}
+
+// Shows the errors, then moves focus to the first field that has one
+function focusFirstError(errors, idFor) {
+  const first = Object.keys(errors)[0];
+  if (!first) return;
+  const target = document.getElementById(idFor(first)) || document.querySelector(`[name="${first}"]`);
+  if (target) target.focus();
+}
+
+function noticeBanner() {
+  if (!ui.notice) return null;
+  const banner = el("p", { className: "notice", role: "status" }, ui.notice);
+  ui.notice = ""; // show it once
+  return banner;
+}
+
+// ===================== My Account =====================
+//   #/account             login / create account (or Edit Profile when logged in)
+//   #/account/profile     edit profile
+//   #/account/jobs        manage jobs (post, edit, remove listings)
+//   #/account/settings    account info + change password
+
+const ACCOUNT_TABS = [
+  { id: "profile", label: "Edit Profile", color: "var(--blue)" },
+  { id: "portfolio", label: "Portfolio", color: "#f4b400", creatorOnly: true },
+  { id: "jobs", label: "Manage Jobs", color: "#7ab800" },
+  { id: "settings", label: "Settings", color: "var(--purple)" },
+];
+
+function renderAccountPage(sub) {
+  const account = currentAccount();
+  if (!account) return renderAuthPage();
+
+  const tabs = ACCOUNT_TABS.filter((t) => !t.creatorOnly || account.type === "creator");
+  const tab = tabs.find((t) => t.id === sub) ? sub : "profile";
+  const profile = findProfile(account.profileId);
+
+  let content;
+  if (tab === "profile") content = renderEditProfile(account, profile);
+  else if (tab === "portfolio") content = renderManagePortfolio(profile);
+  else if (tab === "jobs") content = renderManageJobs(profile);
+  else content = renderSettings(account);
+
+  return el("div", { className: "account" },
+    el("div", { className: "account-head" },
+      el("div", {},
+        el("p", { className: "kicker" }, "My account"),
+        el("h1", { className: "account-name" }, profile.name)
+      ),
+      el("div", { className: "account-actions" },
+        account.type === "creator" &&
+          el("a", { className: "account-link", href: `#/creators/${encodeURIComponent(profile.id)}` }, "view public profile"),
+        el("span", { className: "type-badge" }, account.type),
+        el("button", {
+          type: "button",
+          className: "btn btn-outline",
+          onClick: () => {
+            logOut();
+            ui.authTab = "login";
+            ui.notice = "You've been logged out.";
+            if (location.hash === "#/account") render();
+            else location.hash = "#/account";
+          },
+        }, "Log out")
+      )
+    ),
+    el("div", { className: "account-layout" },
+      el("nav", { className: "account-nav", "aria-label": "Account sections" },
+        el("ul", {},
+          tabs.map((t) =>
+            el("li", {},
+              el("a", {
+                href: `#/account/${t.id}`,
+                style: { borderLeftColor: t.color },
+                "aria-current": t.id === tab ? "page" : undefined,
+              }, t.label)
+            )
+          )
+        )
+      ),
+      el("section", { className: "account-panel", "aria-labelledby": "panel-title" }, content)
+    )
+  );
+}
+
+// ----- Login / create account -----
+
+function renderAuthPage() {
+  const isLogin = ui.authTab === "login";
+
+  function selectTab(tab) {
+    ui.authTab = tab;
+    ui.authErrors = {};
+    ui.authDraft = {};
+    render();
+    document.getElementById(`tab-${tab}`).focus();
+  }
+
+  // Tabs: click, or use Left/Right arrow keys
+  const tabs = el("div", {
+    className: "auth-tabs",
+    role: "tablist",
+    "aria-label": "Log in or create an account",
+    onKeydown: (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") selectTab(isLogin ? "create" : "login");
+    },
+  },
+    ["login", "create"].map((t) =>
+      el("button", {
+        type: "button",
+        id: `tab-${t}`,
+        role: "tab",
+        "aria-selected": String(ui.authTab === t),
+        "aria-controls": "auth-panel",
+        tabindex: ui.authTab === t ? "0" : "-1",
+        className: "auth-tab",
+        onClick: () => selectTab(t),
+      }, t === "login" ? "Existing user" : "Create account")
+    )
+  );
+
+  return el("div", { className: "auth" },
+    el("section", { className: "auth-intro", "aria-labelledby": "auth-intro-title" },
+      el("p", { className: "kicker kicker-green" }, "Member access"),
+      el("h1", { id: "auth-intro-title" }, "Your creative work has a home here."),
+      el("p", {}, "Sign in to update your public profile and publish opportunities across Atelier Network."),
+      el("div", { className: "auth-bars", "aria-hidden": "true" }, el("i"), el("i"), el("i"))
+    ),
+    el("section", { className: "auth-card" },
+      tabs,
+      el("div", { id: "auth-panel", role: "tabpanel", "aria-labelledby": `tab-${ui.authTab}` },
+        noticeBanner(),
+        isLogin ? renderLoginForm() : renderCreateForm()
+      )
+    )
+  );
+}
+
+function afterSignIn() {
+  ui.authErrors = {};
+  ui.authDraft = {};
+  // Stay on the account page they asked for (e.g. Manage Jobs), otherwise go to Edit Profile
+  if (getRoute().id) render();
+  else location.hash = "#/account/profile";
+  document.getElementById("app").focus({ preventScroll: true });
+}
+
+function renderLoginForm() {
+  const errors = ui.authErrors;
+  const form = el("form", {
+    className: "auth-form",
+    noValidate: true,
+    onSubmit: (e) => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const email = data.get("email");
+      const password = data.get("password");
+      ui.authDraft = { email };
+
+      const found = {};
+      if (!isEmail(email)) found.email = "Enter your email address.";
+      if (!password) found.password = "Enter your password.";
+      if (Object.keys(found).length === 0 && !logIn(email, password)) {
+        found.form = "That email and password don't match an account.";
+      }
+      ui.authErrors = found;
+
+      if (Object.keys(found).length > 0) {
+        render();
+        if (found.form) document.getElementById("login-password").focus();
+        else focusFirstError(found, (k) => `login-${k}`);
+        return;
+      }
+      afterSignIn();
+    },
+  },
+    el("h2", { className: "auth-title" }, "Welcome back"),
+    el("p", { className: "auth-sub" }, "Log in with your member credentials."),
+    errors.form && el("p", { className: "error-banner", role: "alert" }, errors.form),
+    formField({ label: "Email", id: "login-email", name: "email", type: "email", value: ui.authDraft.email, error: errors.email, autocomplete: "email" }),
+    passwordField({ label: "Password", id: "login-password", name: "password", error: errors.password, autocomplete: "current-password" }),
+    el("button", { type: "submit", className: "btn-block btn-block-orange" }, "Log in"),
+    el("p", { className: "hint demo-hint" }, "Demo account: maya@example.com / atelier123")
+  );
+  return form;
+}
+
+function renderCreateForm() {
+  const errors = ui.authErrors;
+  const draft = ui.authDraft;
+
+  const typeCard = (value, title, text) =>
+    el("label", { className: "type-card" },
+      el("input", { type: "radio", name: "type", value, checked: draft.type === value }),
+      el("span", {}, el("strong", {}, title), el("span", { className: "type-card-text" }, text))
+    );
+
+  const form = el("form", {
+    className: "auth-form",
+    noValidate: true,
+    onSubmit: (e) => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const values = {
+        type: data.get("type") || "",
+        name: data.get("name"),
+        email: data.get("email"),
+        password: data.get("password"),
+      };
+      ui.authDraft = { type: values.type, name: values.name, email: values.email };
+
+      const found = {};
+      if (!values.type) found.type = "Choose Creator or Organization.";
+      if (!values.name.trim()) found.name = "Enter the name people will see.";
+      if (!isEmail(values.email)) found.email = "Enter a valid email address.";
+      else if (findAccountByEmail(values.email)) found.email = "An account with this email already exists. Try logging in.";
+      if (values.password.length < MIN_PASSWORD) found.password = `Use at least ${MIN_PASSWORD} characters.`;
+      ui.authErrors = found;
+
+      if (Object.keys(found).length > 0) {
+        render();
+        focusFirstError(found, (k) => `create-${k}`);
+        return;
+      }
+      createAccount(values);
+      ui.notice = "Welcome to Atelier! Fill in your profile so people can find you.";
+      afterSignIn();
+    },
+  },
+    el("h2", { className: "auth-title" }, "Join Atelier"),
+    el("p", { className: "auth-sub" }, "Choose the account type that best represents you."),
+    el("fieldset", {
+      className: "type-cards",
+      "aria-describedby": errors.type ? "create-type-error" : undefined,
+    },
+      el("legend", { className: "visually-hidden" }, "Account type"),
+      typeCard("creator", "Creator", "Show your practice and availability."),
+      typeCard("organization", "Organization", "Post roles and represent your team.")
+    ),
+    errors.type && el("p", { id: "create-type-error", className: "error" }, errors.type),
+    formField({ label: "Public name", id: "create-name", name: "name", value: draft.name, error: errors.name, autocomplete: "name" }),
+    formField({ label: "Email", id: "create-email", name: "email", type: "email", value: draft.email, error: errors.email, autocomplete: "email" }),
+    passwordField({
+      label: "Password", id: "create-password", name: "password", error: errors.password,
+      hint: `${MIN_PASSWORD} characters minimum`, autocomplete: "new-password",
+    }),
+    el("button", { type: "submit", className: "btn-block btn-block-green" }, "Create account")
+  );
+  return form;
+}
+
+// ----- Edit profile -----
+
+function renderEditProfile(account, profile) {
+  const errors = ui.profileErrors;
+  const isCreator = account.type === "creator";
+
+  const form = el("form", {
+    className: "stack-form",
+    noValidate: true,
+    onSubmit: (e) => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const values = {
+        name: data.get("name").trim(),
+        location: data.get("location").trim(),
+        contactEmail: data.get("contactEmail").trim(),
+        about: data.get("about").trim(),
+      };
+      const tags = data.getAll("tags");
+
+      const found = {};
+      if (!values.name) found.name = "Enter the name people will see.";
+      if (!isEmail(values.contactEmail)) found.contactEmail = "Enter a valid email address.";
+      if (isCreator && tags.length > MAX_PROFILE_TAGS) found.tags = `Pick up to ${MAX_PROFILE_TAGS} tags.`;
+      ui.profileErrors = found;
+
+      if (Object.keys(found).length > 0) {
+        render();
+        focusFirstError(found, (k) => `profile-${k}`);
+        return;
+      }
+
+      Object.assign(profile, values);
+      if (isCreator) {
+        profile.tags = tags;
+        profile.available = data.get("available") === "yes";
+      }
+      ui.notice = "Profile saved.";
+      render();
+      document.getElementById("panel-title").focus();
+    },
+  },
+    formField({ label: "Public name", id: "profile-name", name: "name", value: profile.name, error: errors.name, autocomplete: "name" }),
+    el("div", { className: "form-grid" },
+      formField({ label: "Location", id: "profile-location", name: "location", value: profile.location, placeholder: "City, State or Remote" }),
+      formField({
+        label: "Contact email", id: "profile-contactEmail", name: "contactEmail", type: "email",
+        value: profile.contactEmail, error: errors.contactEmail, hint: "Shown on your profile so people can reach you.",
+      })
+    ),
+    formField({ label: "About", id: "profile-about", name: "about", value: profile.about, multiline: true, rows: "5" }),
+
+    isCreator && el("label", { className: "check-row" },
+      el("input", { type: "checkbox", name: "available", value: "yes", checked: profile.available }),
+      "Available for work"
+    ),
+
+    isCreator && el("fieldset", {
+      className: "field tag-picker",
+      "aria-describedby": errors.tags ? "profile-tags-error" : undefined,
+    },
+      el("legend", { className: "caps-label" }, `Skills and tags (up to ${MAX_PROFILE_TAGS})`),
+      el("div", { className: "option-row" },
+        TAGS.map((t) =>
+          el("label", {}, el("input", { type: "checkbox", name: "tags", value: t, checked: profile.tags.includes(t) }), t)
+        )
+      ),
+      errors.tags && el("p", { id: "profile-tags-error", className: "error" }, errors.tags)
+    ),
+
+    el("div", {}, el("button", { type: "submit", className: "btn-solid btn-solid-blue" }, "Save profile"))
+  );
+
+  return el("div", {},
+    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Edit profile"),
+    el("p", { className: "panel-sub" },
+      isCreator ? "These details shape your public creator profile." : "These details appear on your job listings."
+    ),
+    noticeBanner(),
+    isCreator && renderPhotoUploader(profile),
+    form
+  );
+}
+
+
+// ----- Profile photo -----
+// Updates the preview in place (no full redraw) so unsaved text in the form below isn't lost.
+function renderPhotoUploader(profile) {
+  const preview = el("div", { className: "photo-preview" });
+  const status = el("p", { className: "hint", role: "status" });
+  const error = el("p", { id: "photo-error", className: "error", role: "alert" });
+  const removeBtn = el("button", {
+    type: "button",
+    className: "btn btn-small btn-danger",
+    onClick: () => {
+      profile.photo = null;
+      update("Photo removed.");
+      fileInput.focus();
+    },
+  }, "Remove photo");
+
+  const fileInput = el("input", {
+    id: "photo-file",
+    type: "file",
+    accept: IMAGE_TYPES.join(","),
+    className: "file-input",
+    "aria-describedby": "photo-hint photo-error",
+    onChange: (e) => {
+      const file = e.target.files[0];
+      e.target.value = ""; // lets the same file be chosen again later
+      if (!file) return;
+      const problem = checkMediaFile(file, false).error || "";
+      error.textContent = problem;
+      if (problem) return;
+      profile.photo = URL.createObjectURL(file);
+      update("Photo updated. It now shows on your profile and in creator search.");
+    },
+  });
+
+  function update(message) {
+    preview.replaceChildren(avatarBox(profile, "photo-preview-box"));
+    removeBtn.hidden = !profile.photo;
+    status.textContent = message || "";
+    error.textContent = "";
+  }
+  update("");
+
+  return el("section", { className: "photo-uploader", "aria-labelledby": "photo-heading" },
+    el("h3", { id: "photo-heading", className: "caps-label" }, "Profile photo"),
+    el("div", { className: "photo-row" },
+      preview,
+      el("div", { className: "photo-controls" },
+        el("label", { for: "photo-file", className: "btn btn-outline file-label" },
+          "Choose photo", fileInput
+        ),
+        removeBtn,
+        el("p", { id: "photo-hint", className: "hint" }, `JPG, PNG, GIF or WebP, up to ${MAX_IMAGE_MB} MB. A square photo looks best.`),
+        status,
+        error
+      )
+    )
+  );
+}
+
+// ----- Portfolio -----
+
+function emptyWorkDraft() {
+  return { title: "", tag: TAGS[0], description: "", media: [] };
+}
+
+// Copies what's typed in the work form into ui.workDraft so a redraw doesn't lose it
+function syncWorkDraft() {
+  const form = document.getElementById("work-form");
+  if (!form) return;
+  const data = new FormData(form);
+  ui.workDraft.title = data.get("title");
+  ui.workDraft.tag = data.get("tag");
+  ui.workDraft.description = data.get("description");
+  ui.workDraft.media.forEach((m) => {
+    const altInput = document.getElementById(`alt-${m.id}`);
+    if (altInput) m.alt = altInput.value;
+  });
+}
+
+// After an image is added, moved or removed: keep only the errors that still apply
+function refreshWorkErrors() {
+  const stillWrong = validateWork(ui.workDraft);
+  const kept = {};
+  for (const key of Object.keys(ui.workErrors)) {
+    if (key !== "upload" && stillWrong[key]) kept[key] = stillWrong[key];
+  }
+  ui.workErrors = kept;
+}
+
+function validateWork(draft) {
+  const errors = {};
+  if (!draft.title.trim()) errors.title = "Give this work a title.";
+  if (draft.media.length === 0) errors.media = "Add at least one image or audio track.";
+  draft.media.forEach((m) => {
+    if (!m.alt.trim()) {
+      errors[`alt-${m.id}`] = isAudio(m)
+        ? "Describe this track for people who can't hear it."
+        : "Describe this image for people who can't see it.";
+    }
+  });
+  return errors;
+}
+
+function renderManagePortfolio(profile) {
+  if (!ui.workDraft) ui.workDraft = emptyWorkDraft();
+  const draft = ui.workDraft;
+  const errors = ui.workErrors;
+  const isEditing = Boolean(ui.editingWorkId);
+  const roomLeft = MAX_MEDIA - draft.media.length;
+
+  function resetWorkForm() {
+    ui.editingWorkId = null;
+    ui.workDraft = emptyWorkDraft();
+    ui.workErrors = {};
+  }
+
+  // ----- Files in the draft (images and audio) -----
+  const coverIndex = draft.media.findIndex((m) => !isAudio(m));
+  const mediaRows = draft.media.map((m, i) => {
+    const altError = errors[`alt-${m.id}`];
+    const audio = isAudio(m);
+    // Number images and tracks separately: "Image 2", "Track 1"
+    const number = draft.media.slice(0, i + 1).filter((x) => isAudio(x) === audio).length;
+    const name = audio ? `Track ${number}` : `Image ${number}`;
+
+    return el("li", { className: "upload-row" },
+      mediaThumb(m, "upload-thumb"),
+      el("div", { className: "field upload-alt" },
+        el("label", { for: `alt-${m.id}`, className: "caps-label" },
+          audio ? `${name} description` : `${name} description (alt text)`
+        ),
+        el("input", {
+          id: `alt-${m.id}`,
+          value: m.alt,
+          placeholder: audio
+            ? "e.g. Acoustic guitar instrumental, slow and warm"
+            : "e.g. Ink drawing of a fern on cream paper",
+          "aria-invalid": altError ? "true" : "false",
+          "aria-describedby": altError ? `alt-${m.id}-error` : undefined,
+        }),
+        altError && el("p", { id: `alt-${m.id}-error`, className: "error" }, altError),
+        audio && el("audio", { controls: true, preload: "metadata", src: m.src, className: "upload-audio", "aria-label": `Preview ${name}` })
+      ),
+      el("div", { className: "upload-actions" },
+        !audio && i !== coverIndex && el("button", {
+          type: "button",
+          className: "btn btn-small btn-outline",
+          "aria-label": `Make ${name.toLowerCase()} the cover`,
+          onClick: () => {
+            syncWorkDraft();
+            draft.media.splice(i, 1);
+            draft.media.splice(coverIndex, 0, m); // goes ahead of the other images
+            refreshWorkErrors();
+            render();
+            document.getElementById(`alt-${m.id}`).focus();
+          },
+        }, "Make cover"),
+        !audio && i === coverIndex && el("span", { className: "cover-tag" }, "Cover"),
+        el("button", {
+          type: "button",
+          className: "btn btn-small btn-danger",
+          "aria-label": `Remove ${name.toLowerCase()}`,
+          onClick: () => {
+            syncWorkDraft();
+            draft.media.splice(i, 1);
+            refreshWorkErrors();
+            render();
+            const fileInput = document.getElementById("work-files");
+            (fileInput || document.getElementById("work-title")).focus();
+          },
+        }, "Remove")
+      )
+    );
+  });
+
+  const fileInput = el("input", {
+    id: "work-files",
+    type: "file",
+    accept: [...IMAGE_TYPES, ...AUDIO_TYPES, ...AUDIO_EXTENSIONS.map((x) => "." + x)].join(","),
+    multiple: true,
+    className: "file-input",
+    "aria-describedby": "work-files-hint" + (errors.media ? " work-media-error" : ""),
+    onChange: (e) => {
+      syncWorkDraft();
+      const files = [...e.target.files];
+      e.target.value = "";
+      const problems = [];
+      const added = [];
+      for (const file of files) {
+        if (draft.media.length >= MAX_MEDIA) {
+          problems.push(`Only ${MAX_MEDIA} files are allowed per work, so some weren't added.`);
+          break;
+        }
+        const { kind, error } = checkMediaFile(file);
+        if (error) { problems.push(error); continue; }
+        const media = { id: newMediaId(), kind, src: URL.createObjectURL(file), alt: "" };
+        draft.media.push(media);
+        added.push(media);
+      }
+      refreshWorkErrors();
+      if (problems.length) ui.workErrors.upload = problems.join(" ");
+      render();
+      // Jump to the first new image's description so it gets filled in
+      const target = added.length ? document.getElementById(`alt-${added[0].id}`) : document.getElementById("work-files");
+      if (target) target.focus();
+    },
+  });
+
+  const form = el("form", {
+    id: "work-form",
+    className: "job-form-box",
+    noValidate: true,
+    "aria-labelledby": "work-form-title",
+    onSubmit: (e) => {
+      e.preventDefault();
+      syncWorkDraft();
+      draft.title = draft.title.trim();
+      draft.description = draft.description.trim();
+      ui.workErrors = validateWork(draft);
+
+      if (Object.keys(ui.workErrors).length > 0) {
+        render();
+        const first = Object.keys(ui.workErrors)[0];
+        const target = first === "media" ? document.getElementById("work-files")
+          : document.getElementById(first === "title" ? "work-title" : first);
+        if (target) target.focus();
+        return;
+      }
+
+      const saved = {
+        title: draft.title,
+        tag: draft.tag,
+        description: draft.description,
+        media: draft.media.slice(0, MAX_MEDIA).map((m) => ({ ...m, alt: m.alt.trim() })),
+      };
+      if (isEditing) {
+        Object.assign(profile.works.find((w) => w.id === ui.editingWorkId), saved);
+        ui.notice = `“${saved.title}” was updated.`;
+      } else {
+        profile.works.unshift({ id: `w${Date.now().toString(36)}`, ...saved });
+        ui.notice = `“${saved.title}” was added to your portfolio.`;
+      }
+      resetWorkForm();
+      render();
+      document.getElementById("panel-title").focus();
+    },
+  },
+    el("h3", { id: "work-form-title", className: "form-box-title" }, isEditing ? "Edit work" : "Add a work"),
+    el("div", { className: "form-grid" },
+      formField({ label: "Title", id: "work-title", name: "title", value: draft.title, error: errors.title }),
+      el("div", { className: "field" },
+        el("label", { for: "work-tag", className: "caps-label" }, "Tag"),
+        el("select", { id: "work-tag", name: "tag" },
+          TAGS.map((t) => el("option", { value: t, selected: t === draft.tag }, t))
+        )
+      )
+    ),
+    formField({ label: "Description (optional)", id: "work-description", name: "description", value: draft.description, multiline: true, rows: "3" }),
+
+    el("fieldset", { className: "field upload-box" },
+      el("legend", { className: "caps-label" }, `Images and audio (${draft.media.length} of ${MAX_MEDIA})`),
+      draft.media.length > 0 && el("ul", { className: "upload-list" }, mediaRows),
+      roomLeft > 0
+        ? el("div", { className: "upload-drop" },
+            el("label", { for: "work-files", className: "btn btn-outline file-label" },
+              draft.media.length ? "Add more files" : "Choose images or audio", fileInput
+            ),
+            el("p", { id: "work-files-hint", className: "hint" },
+              `You can add ${plural(roomLeft, "more file")}. Images: JPG, PNG, GIF or WebP up to ${MAX_IMAGE_MB} MB. ` +
+              `Audio: MP3, WAV, OGG, M4A or FLAC up to ${MAX_AUDIO_MB} MB. Tracks play in the order shown.`
+            )
+          )
+        : el("p", { className: "hint" }, `This work has the maximum of ${MAX_MEDIA} files.`),
+      errors.media && el("p", { id: "work-media-error", className: "error" }, errors.media),
+      errors.upload && el("p", { className: "error", role: "alert" }, errors.upload)
+    ),
+
+    el("div", { className: "button-row" },
+      el("button", { type: "submit", className: "btn-solid btn-solid-blue" }, isEditing ? "Save changes" : "Add to portfolio"),
+      isEditing && el("button", {
+        type: "button",
+        className: "btn btn-outline",
+        onClick: () => { resetWorkForm(); render(); document.getElementById("work-title").focus(); },
+      }, "Cancel editing")
+    )
+  );
+
+  // ----- Existing works -----
+  const works = el("ul", { className: "my-listings" },
+    profile.works.map((work) => {
+      const confirming = ui.confirmDeleteWorkId === work.id;
+      return el("li", { className: "my-listing" },
+        el("div", { className: "my-work" },
+          mediaThumb(coverFor(work), "my-work-thumb"),
+          el("div", {},
+            el("p", { className: "my-listing-title" }, work.title),
+            el("p", { className: "my-listing-meta" }, `${work.tag} · ${mediaSummary(work.media)}`)
+          )
+        ),
+        confirming
+          ? el("div", { className: "confirm", role: "alert" },
+              el("p", {}, `Delete “${work.title}” and its images? This can’t be undone.`),
+              el("div", { className: "button-row" },
+                el("button", {
+                  type: "button",
+                  className: "btn btn-small btn-danger",
+                  onClick: () => {
+                    profile.works = profile.works.filter((w) => w.id !== work.id);
+                    if (ui.editingWorkId === work.id) resetWorkForm();
+                    ui.confirmDeleteWorkId = null;
+                    ui.notice = `“${work.title}” was deleted.`;
+                    render();
+                    document.getElementById("panel-title").focus();
+                  },
+                }, "Yes, delete"),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-small btn-outline",
+                  onClick: () => { ui.confirmDeleteWorkId = null; render(); },
+                }, "Cancel")
+              )
+            )
+          : el("div", { className: "my-listing-actions" },
+              el("button", {
+                type: "button",
+                className: "btn-line",
+                "aria-label": `Edit ${work.title}`,
+                onClick: () => {
+                  ui.editingWorkId = work.id;
+                  ui.workDraft = { ...work, media: work.media.map((m) => ({ ...m })) };
+                  ui.workErrors = {};
+                  ui.confirmDeleteWorkId = null;
+                  render();
+                  document.getElementById("work-title").focus();
+                },
+              }, "Edit"),
+              el("button", {
+                type: "button",
+                className: "btn-line btn-line-danger",
+                "aria-label": `Delete ${work.title}`,
+                onClick: () => { ui.confirmDeleteWorkId = work.id; render(); },
+              }, "Delete")
+            )
+      );
+    })
+  );
+
+  return el("div", {},
+    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Portfolio"),
+    el("p", { className: "panel-sub" }, `Show your work. Each piece can have up to ${MAX_MEDIA} images and audio tracks.`),
+    noticeBanner(),
+    form,
+    el("h3", { className: "section-heading section-heading-yellow" }, `Your work (${profile.works.length})`),
+    profile.works.length === 0 ? el("p", { className: "muted-text" }, "Nothing in your portfolio yet.") : works
+  );
+}
+
+// ----- Manage jobs -----
+
+function validateJob(job) {
+  const errors = {};
+  if (!job.title.trim()) errors.title = "Title is required.";
+  if (!job.location.trim()) errors.location = "Location is required.";
+  if (!job.description.trim()) errors.description = "Description is required.";
+  if (job.tags.length === 0) errors.tags = "Pick at least one tag.";
+  if (job.tags.length > MAX_JOB_TAGS) errors.tags = `Pick up to ${MAX_JOB_TAGS} tags.`;
+  return errors;
+}
+
+function renderManageJobs(profile) {
+  if (!ui.jobDraft) ui.jobDraft = { ...EMPTY_JOB, tags: [] };
+  const draft = ui.jobDraft;
+  const errors = ui.jobErrors;
+  const isEditing = Boolean(ui.editingJobId);
+  const myJobs = jobs
+    .filter((j) => j.postedBy === profile.id)
+    .sort((a, b) => b.postedOn.localeCompare(a.postedOn));
+
+  function resetForm() {
+    ui.editingJobId = null;
+    ui.jobDraft = { ...EMPTY_JOB, tags: [] };
+    ui.jobErrors = {};
+  }
+
+  const form = el("form", {
+    className: "job-form-box",
+    noValidate: true,
+    "aria-labelledby": "job-form-title",
+    onSubmit: (e) => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const values = {
+        listingType: data.get("listingType"),
+        title: data.get("title").trim(),
+        location: data.get("location").trim(),
+        pay: data.get("pay").trim(),
+        description: data.get("description").trim(),
+        tags: data.getAll("tags"),
+      };
+      ui.jobDraft = values;
+      ui.jobErrors = validateJob(values);
+
+      if (Object.keys(ui.jobErrors).length > 0) {
+        render();
+        focusFirstError(ui.jobErrors, (k) => `job-${k}`);
+        return;
+      }
+
+      if (isEditing) {
+        Object.assign(jobs.find((j) => j.id === ui.editingJobId), values); // keeps id, postedBy, postedOn
+        ui.notice = `“${values.title}” was updated.`;
+      } else {
+        jobs.push({
+          ...values,
+          id: `j${nextJobId++}`,
+          postedBy: profile.id,
+          postedByName: profile.name,
+          contactEmail: profile.contactEmail,
+          postedOn: new Date().toLocaleDateString("en-CA"), // YYYY-MM-DD
+        });
+        ui.notice = `“${values.title}” is now live on the jobs page.`;
+      }
+      resetForm();
+      render();
+      document.getElementById("panel-title").focus();
+    },
+  },
+    el("h3", { id: "job-form-title", className: "visually-hidden" }, isEditing ? "Edit listing" : "New listing"),
+    isEditing && el("p", { className: "editing-note" }, "Editing: ", el("strong", {}, draft.title || "listing")),
+    el("div", { className: "form-grid" },
+      el("div", { className: "field" },
+        el("label", { for: "job-listingType", className: "caps-label" }, "Listing type"),
+        el("select", { id: "job-listingType", name: "listingType" },
+          Object.entries(LISTING_TYPES).map(([value, t]) =>
+            el("option", { value, selected: draft.listingType === value }, t.label)
+          )
+        )
+      ),
+      formField({ label: "Title", id: "job-title", name: "title", value: draft.title, error: errors.title })
+    ),
+    el("div", { className: "form-grid" },
+      formField({ label: "Location", id: "job-location", name: "location", value: draft.location, error: errors.location, placeholder: "City, State or Remote" }),
+      formField({ label: "Compensation (optional)", id: "job-pay", name: "pay", value: draft.pay, placeholder: "$25/hour" })
+    ),
+    el("fieldset", {
+      className: "field tag-picker",
+      "aria-describedby": errors.tags ? "job-tags-error" : undefined,
+    },
+      el("legend", { className: "caps-label" }, `Tags (up to ${MAX_JOB_TAGS})`),
+      el("div", { className: "option-row" },
+        TAGS.map((t) =>
+          el("label", {}, el("input", { type: "checkbox", name: "tags", value: t, checked: draft.tags.includes(t) }), t)
+        )
+      ),
+      errors.tags && el("p", { id: "job-tags-error", className: "error" }, errors.tags)
+    ),
+    formField({ label: "Description", id: "job-description", name: "description", value: draft.description, error: errors.description, multiline: true, rows: "6" }),
+    el("div", { className: "button-row" },
+      el("button", { type: "submit", className: "btn-solid btn-solid-orange" }, isEditing ? "Save changes" : "Save listing"),
+      isEditing && el("button", {
+        type: "button",
+        className: "btn btn-outline",
+        onClick: () => { resetForm(); render(); document.getElementById("job-title").focus(); },
+      }, "Cancel editing")
+    )
+  );
+
+  const listings = el("ul", { className: "my-listings" },
+    myJobs.map((job) => {
+      const confirming = ui.confirmDeleteJobId === job.id;
+      return el("li", { className: "my-listing" },
+        el("div", {},
+          el("a", { className: "my-listing-title", href: `#/jobs/${encodeURIComponent(job.id)}` }, job.title),
+          el("p", { className: "my-listing-meta" }, `${LISTING_TYPES[job.listingType].label} · ${job.location}`)
+        ),
+        confirming
+          ? el("div", { className: "confirm", role: "alert" },
+              el("p", {}, `Remove “${job.title}”? This can’t be undone.`),
+              el("div", { className: "button-row" },
+                el("button", {
+                  type: "button",
+                  className: "btn btn-small btn-danger",
+                  onClick: () => {
+                    jobs = jobs.filter((j) => j.id !== job.id);
+                    if (ui.editingJobId === job.id) resetForm();
+                    ui.confirmDeleteJobId = null;
+                    ui.notice = `“${job.title}” was removed.`;
+                    render();
+                    document.getElementById("panel-title").focus();
+                  },
+                }, "Yes, remove"),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-small btn-outline",
+                  onClick: () => { ui.confirmDeleteJobId = null; render(); },
+                }, "Cancel")
+              )
+            )
+          : el("div", { className: "my-listing-actions" },
+              el("button", {
+                type: "button",
+                className: "btn-line",
+                "aria-label": `Edit ${job.title}`,
+                onClick: () => {
+                  ui.editingJobId = job.id;
+                  ui.jobDraft = { ...job, tags: [...job.tags] };
+                  ui.jobErrors = {};
+                  ui.confirmDeleteJobId = null;
+                  render();
+                  document.getElementById("job-title").focus();
+                },
+              }, "Edit"),
+              el("button", {
+                type: "button",
+                className: "btn-line btn-line-danger",
+                "aria-label": `Remove ${job.title}`,
+                onClick: () => { ui.confirmDeleteJobId = job.id; render(); },
+              }, "Remove")
+            )
+      );
+    })
+  );
+
+  return el("div", {},
+    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Manage jobs"),
+    el("p", { className: "panel-sub" }, "Publish an opportunity on the jobs page, or update one you've posted."),
+    noticeBanner(),
+    form,
+    el("h3", { className: "section-heading section-heading-orange" }, `Your listings (${myJobs.length})`),
+    myJobs.length === 0 ? el("p", { className: "muted-text" }, "You haven't posted any listings yet.") : listings
+  );
+}
+
+// ----- Settings -----
+
+function renderSettings(account) {
+  const errors = ui.passwordErrors;
+
+  const form = el("form", {
+    className: "stack-form narrow",
+    noValidate: true,
+    onSubmit: (e) => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const current = data.get("current");
+      const next = data.get("next");
+      const confirm = data.get("confirm");
+
+      const found = {};
+      if (current !== account.password) found.current = "Your current password is incorrect.";
+      if (next.length < MIN_PASSWORD) found.next = `Use at least ${MIN_PASSWORD} characters.`;
+      else if (next === current) found.next = "Choose a password that's different from your current one.";
+      if (confirm !== next) found.confirm = "Passwords don't match.";
+      ui.passwordErrors = found;
+
+      if (Object.keys(found).length > 0) {
+        render();
+        focusFirstError(found, (k) => `pw-${k}`);
+        return;
+      }
+      account.password = next; // Later: send to the server instead
+      ui.notice = "Your password was updated.";
+      render();
+      document.getElementById("panel-title").focus();
+    },
+  },
+    passwordField({ label: "Current password", id: "pw-current", name: "current", error: errors.current, autocomplete: "current-password" }),
+    passwordField({ label: "New password", id: "pw-next", name: "next", error: errors.next, autocomplete: "new-password" }),
+    passwordField({
+      label: "Confirm new password", id: "pw-confirm", name: "confirm", error: errors.confirm,
+      hint: `Your new password must be at least ${MIN_PASSWORD} characters.`, autocomplete: "new-password",
+    }),
+    el("div", {}, el("button", { type: "submit", className: "btn-solid btn-solid-blue" }, "Update password"))
+  );
+
+  return el("div", {},
+    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Settings"),
+    el("p", { className: "panel-sub" }, "Security and account information."),
+    noticeBanner(),
+    el("dl", { className: "info-grid" },
+      el("div", {}, el("dt", {}, "Email"), el("dd", {}, account.email)),
+      el("div", {}, el("dt", {}, "Account type"), el("dd", {}, account.type === "creator" ? "Creator" : "Organization"))
+    ),
+    el("h3", { className: "section-heading section-heading-purple" }, "Change password"),
+    form
+  );
+}
+
+// ===================== Placeholder pages =====================
+
+function renderPlaceholder(title) {
+  return el("div", {},
+    breadcrumb({ label: title }),
+    el("div", { className: "placeholder" },
+      el("h1", {}, title),
+      el("p", {}, "This page hasn't been built yet.")
+    )
+  );
+}
+
+// ===================== Server status (GET /api/hello) =====================
+
+async function checkServer() {
+  const status = document.getElementById("server-status");
+  try {
+    const response = await fetch(`${API_BASE}/api/hello`);
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    status.textContent = `Server: ${data.message}`;
+    status.className = "server-status ok";
+  } catch {
+    status.textContent = "Can't reach the server. Is 370Server running?";
+    status.className = "server-status down";
+  }
+}
+
+// ===================== Start =====================
+
+setupHeaderSearch();
+if (!location.hash) location.replace("#/creators");
+render();
+checkServer();
