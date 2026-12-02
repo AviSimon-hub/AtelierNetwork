@@ -4,12 +4,27 @@
 #include "httplib.h"
 #include "json.hpp"
 #include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
 
 // Shorthand so we can write "json" instead of "nlohmann::json".
 using json = nlohmann::json;
 
+std::vector<std::string> readFileLines(const std::string path) {
+    std::vector<std::string> lines;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // CRLF files
+        lines.push_back(line);
+    }
+    return lines;       // empty if the file couldn't be opened
+}
+
 int main()
 {
+
     httplib::Server svr;
 
     svr.set_default_headers({
@@ -27,6 +42,45 @@ int main()
     svr.Get("/api/hello", [](const httplib::Request&, httplib::Response& res) {
         json out = { {"message", "Hello from C++"} };
         res.set_content(out.dump(), "application/json");
+        });
+
+    svr.Get("/api/getprofilepublic/:type/:id", [](const httplib::Request& req, httplib::Response& res) {
+        try {
+            std::string fileloc;
+            std::string type = req.path_params.at("type");
+            if (type == "creators") {
+                fileloc = "accounts/creators/";
+            }
+            else {
+                fileloc = "accounts/orgs/";
+            }
+            std::string id = req.path_params.at("id");
+            fileloc = fileloc.append(id);
+            fileloc = fileloc.append("/");
+            fileloc = fileloc.append(id);
+            fileloc = fileloc.append(".txt");
+            
+            auto filelines = readFileLines(fileloc);
+
+            json out = {
+                {"id", filelines.at(0)},
+                {"name", filelines.at(1)},
+                {"email", filelines.at(2)},
+                {"description", filelines.at(4)},
+                {"tag1", filelines.at(6)},
+                {"tag2", filelines.at(7)},
+                {"tag3", filelines.at(8)},
+                {"tag4", filelines.at(9)},
+                {"tag5", filelines.at(10)},
+            };
+            res.set_content(out.dump(), "application/json");
+        }
+        catch (const std::exception& e) {
+            // Any parsing or validation failure becomes a 400 response with an
+            // error message instead of crashing the handler.
+            res.status = 400;
+            res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+        }
         });
 
     // POST endpoint with JSON body
