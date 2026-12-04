@@ -1,0 +1,13 @@
+testjob
+hiring
+Seeking Testers
+John Test
+testcreator
+$20/Hour
+Test City, CA
+Test Description
+tags/
+tag1
+tag2
+tag3
+/endtags
