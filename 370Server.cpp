@@ -7,9 +7,13 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include "User.h"
 
 // Shorthand so we can write "json" instead of "nlohmann::json".
 using json = nlohmann::json;
+
+static bool isLoggedIn = false;
+User currentUser;
 
 std::vector<std::string> readFileLines(const std::string path) {
     std::vector<std::string> lines;
@@ -72,6 +76,38 @@ int main()
                 {"tag3", filelines.at(8)},
                 {"tag4", filelines.at(9)},
                 {"tag5", filelines.at(10)},
+            };
+            res.set_content(out.dump(), "application/json");
+        }
+        catch (const std::exception& e) {
+            // Any parsing or validation failure becomes a 400 response with an
+            // error message instead of crashing the handler.
+            res.status = 400;
+            res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+        }
+        });
+
+    svr.Get("/api/getjobpublic/:id", [](const httplib::Request& req, httplib::Response& res) {
+        try {
+            std::string fileloc = "jobs/";
+            std::string id = req.path_params.at("id");
+            fileloc = fileloc.append(id);
+            fileloc = fileloc.append(".txt");
+
+            auto filelines = readFileLines(fileloc);
+
+            json out = {
+                {"id", filelines.at(0)},
+                {"type", filelines.at(1)},
+                {"header", filelines.at(2)},
+                {"accountname", filelines.at(3)},
+                {"accountid", filelines.at(4)},
+                {"compensation", filelines.at(5)},
+                {"location", filelines.at(6)},
+                {"description", filelines.at(7)},
+                {"tag1", filelines.at(9)},
+                {"tag2", filelines.at(10)},
+                {"tag3", filelines.at(11)},
             };
             res.set_content(out.dump(), "application/json");
         }
