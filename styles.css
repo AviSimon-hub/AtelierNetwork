@@ -2065,3 +2065,85 @@ fieldset {
 .upload-audio {
   margin-top: 6px;
 }
+
+/* =========================================================
+   User-entered tags
+   ========================================================= */
+
+.tag-input {
+  padding: 14px 16px;
+  border: 2px solid #c3cdd1;
+  background: var(--white);
+}
+
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+  font-size: 0.95rem;
+}
+
+.tag-remove {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--chip-text);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tag-remove:hover {
+  background: #c3e4f2;
+}
+
+.tag-entry {
+  display: flex;
+  gap: 8px;
+}
+
+.tag-entry input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tag-entry input:disabled {
+  background: #f1f4f5;
+  cursor: not-allowed;
+}
+
+.tag-add {
+  min-height: 52px;
+  padding: 0 1.2rem;
+}
+
+.tag-add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tag-input .hint:empty,
+.tag-input .error:empty {
+  display: none;
+}
+
+/* Long tag lists in the sidebar scroll instead of stretching the page */
+.filter-list.scroll-tall {
+  max-height: 520px;
+  overflow-y: auto;
+}
