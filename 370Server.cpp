@@ -1,19 +1,21 @@
-// 370Server.cpp : This file contains the 'main' function. Program execution begins and ends there.
-//
 
 #include "httplib.h"
 #include "json.hpp"
 #include <iostream>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
+#include <cctype>
+#include <sodium.h>
 #include "User.h"
 
-// Shorthand so we can write "json" instead of "nlohmann::json".
+//shorthand so we can write "json" instead of "nlohmann::json".
 using json = nlohmann::json;
+namespace fs = std::filesystem;
 
 static bool isLoggedIn = false;
-User currentUser;
+static User currentUser; //to be replaced with multiple users later
 
 std::vector<std::string> readFileLines(const std::string path) {
     std::vector<std::string> lines;
@@ -26,9 +28,29 @@ std::vector<std::string> readFileLines(const std::string path) {
     return lines;       // empty if the file couldn't be opened
 }
 
+static std::string hashPassword(const std::string& password) {
+    char out[crypto_pwhash_STRBYTES];
+    if (crypto_pwhash_str(out, password.c_str(), password.size(),
+        crypto_pwhash_OPSLIMIT_INTERACTIVE,
+        crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0)
+        std::cerr << ("hashing failed") << "\n";
+    return out;
+}
+
+static bool verifyPassword(const std::string& hash, const std::string& password) {
+    return crypto_pwhash_str_verify(hash.c_str(), password.c_str(), password.size()) == 0;
+}
+
+static std::string accountDir(const std::string& type) {
+    if (type == "creators") return "accounts/creators/";
+    if (type == "orgs")     return "accounts/orgs/";
+    return "";
+}
+
+
 int main()
 {
-
+    if (sodium_init() < 0) return 1;
     httplib::Server svr;
 
     svr.set_default_headers({
@@ -52,12 +74,7 @@ int main()
         try {
             std::string fileloc;
             std::string type = req.path_params.at("type");
-            if (type == "creators") {
-                fileloc = "accounts/creators/";
-            }
-            else {
-                fileloc = "accounts/orgs/";
-            }
+            fileloc = accountDir(type);
             std::string id = req.path_params.at("id");
             fileloc = fileloc.append(id);
             fileloc = fileloc.append("/");
@@ -114,6 +131,146 @@ int main()
         catch (const std::exception& e) {
             // Any parsing or validation failure becomes a 400 response with an
             // error message instead of crashing the handler.
+            res.status = 400;
+            res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+        }
+        });
+
+    svr.Post("/api/createaccount", [](const httplib::Request& req, httplib::Response& res) {
+        if (!isLoggedIn) {
+            try {
+                json in = json::parse(req.body);
+                std::string type = in.at("type").get<std::string>();
+                std::string name = in.at("name").get<std::string>();
+                std::string email = in.at("email").get<std::string>();
+                std::string pw = in.at("password").get<std::string>();
+
+                std::string id;
+                for (unsigned char c : name) {
+                    if (std::isalnum(c) && c < 128) {          // ASCII letters and digits only
+                        id += static_cast<char>(std::tolower(c));
+                    }
+                }
+
+                std::string dir = accountDir(type);
+
+                fs::path folder = fs::path(dir) / id;
+                fs::path passFile = folder / (id + ".pass");
+                fs::path profileFile = folder / (id + ".txt");
+
+                fs::create_directories(folder);
+                std::ofstream(passFile) << hashPassword(pw) << "\n";
+
+                isLoggedIn = true;
+                std::string defDesc = "add description...";
+                std::string defTags[5] = { "default_tag0",  "default_tag1" , "default_tag2", "default_tag3", "default_tag4" };
+                currentUser.initUser(id, name, email, defDesc, defTags); 
+
+                std::ofstream out(profileFile);
+                out << id << "\n"
+                    << name << "\n"
+                    << email << "\n"
+                    << "\n"
+                    << defDesc << "\n"
+                    << "tags/\n"
+                    << defTags[0] << "\n"
+                    << defTags[1] << "\n"
+                    << defTags[2] << "\n"
+                    << defTags[3] << "\n"
+                    << defTags[4] << "\n"
+                    << "/endtags\n";
+
+                res.status = 201;
+                res.set_content(json{ {"ok", true} }.dump(), "application/json");
+            }
+            catch (const json::exception& e) {
+                res.status = 400;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+            catch (const std::exception& e) {
+                res.status = 500;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+        }
+        else {
+            res.status = 400;
+            res.set_content(json{ {"error", "Logged In Already"}}.dump(), "application/json");
+        }
+        });
+
+    svr.Post("/api/login", [](const httplib::Request& req, httplib::Response& res) {
+        if (!isLoggedIn) {
+            try {
+                json in = json::parse(req.body);
+                std::string type = in.at("type").get<std::string>();
+                std::string id = in.at("id").get<std::string>();
+                std::string pw = in.at("password").get<std::string>();
+
+                std::string dir = accountDir(type);
+                if (dir.empty()) {
+                    res.status = 401;
+                    res.set_content(json{ {"error", "invalid id or password"} }.dump(), "application/json");
+                    return;
+                }
+
+                fs::path folder = fs::path(dir) / id;
+
+                // 1. Verify the password against the stored hash
+                std::ifstream f(folder / (id + ".pass"));
+                std::string hash;
+                if (!std::getline(f, hash) || !verifyPassword(hash, pw)) {
+                    res.status = 401;
+                    res.set_content(json{ {"error", "invalid id or password"} }.dump(), "application/json");
+                    return;
+                }
+
+                // 2. Read the profile file
+                auto lines = readFileLines((folder / (id + ".txt")).string());
+
+                // Layout (0-based): 0 id, 1 name, 2 email, 3 blank, 4 description,
+                // 5 "tags/", 6-10 tags, 11 "/endtags"
+                if (lines.size() < 11) {
+                    res.status = 500;
+                    res.set_content(json{ {"error", "profile file missing or malformed"} }.dump(), "application/json");
+                    return;
+                }
+
+                std::string tags[5];
+                for (int i = 0; i < 5; ++i)
+                    tags[i] = lines[6 + i];
+
+                // 3. Load it into the global user
+                currentUser.initUser(lines[0], lines[1], lines[2], lines[4], tags);
+
+                res.set_content(json{ {"ok", true}, {"id", lines[0]} }.dump(), "application/json");
+            }
+            catch (const json::exception& e) {
+                res.status = 400;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+            catch (const std::exception& e) {
+                res.status = 500;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+        }
+        else {
+            res.status = 400;
+            res.set_content(json{ {"error", "Already Logged In"} }.dump(), "application/json");
+        }
+        });
+
+    
+    svr.Post("/api/logout", [](const httplib::Request& req, httplib::Response& res) {
+        try {
+            
+
+            isLoggedIn = false;
+
+            res.status = 201;
+            res.set_content(json{ {"ok", true} }.dump(), "application/json");
+        }
+        catch (const std::exception& e) {
+            //400 error
             res.status = 400;
             res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
         }
