@@ -4,7 +4,8 @@ User::User() {
 
 }
 
-void User::initUser(string newId, string newName, string newEmail, string newDescription, string newTags[5]) {
+void User::initUser(string newType, string newId, string newName, string newEmail, string newDescription, string newTags[5]) {
+	type = newType;
 	id = newId;
 	name = newName;
 	email = newEmail;
@@ -28,4 +29,16 @@ void User::updateProfile(string newName, string newDescription, string newTags[5
 
 void User::getProfile(string storedId, string storedName, string storedEmail, string storedDescription, string storedTags[5]) {
 
+}
+
+string User::getId() {
+	return id;
+}
+
+string User::getEmail() {
+	return email;
+}
+
+string User::getType() {
+	return type;
 }

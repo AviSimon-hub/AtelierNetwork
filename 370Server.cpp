@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 static bool isLoggedIn = false;
 static User currentUser; //to be replaced with multiple users later
 
-std::vector<std::string> readFileLines(const std::string path) {
+std::vector<std::string> readFileLines(const std::string& path) {
     std::vector<std::string> lines;
     std::ifstream in(path);
     std::string line;
@@ -33,7 +33,7 @@ static std::string hashPassword(const std::string& password) {
     if (crypto_pwhash_str(out, password.c_str(), password.size(),
         crypto_pwhash_OPSLIMIT_INTERACTIVE,
         crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0)
-        std::cerr << ("hashing failed") << "\n";
+        throw std::runtime_error("hashing failed");
     return out;
 }
 
@@ -161,10 +161,9 @@ int main()
                 fs::create_directories(folder);
                 std::ofstream(passFile) << hashPassword(pw) << "\n";
 
-                isLoggedIn = true;
                 std::string defDesc = "add description...";
                 std::string defTags[5] = { "default_tag0",  "default_tag1" , "default_tag2", "default_tag3", "default_tag4" };
-                currentUser.initUser(id, name, email, defDesc, defTags); 
+                currentUser.initUser(type, id, name, email, defDesc, defTags); 
 
                 std::ofstream out(profileFile);
                 out << id << "\n"
@@ -179,6 +178,8 @@ int main()
                     << defTags[3] << "\n"
                     << defTags[4] << "\n"
                     << "/endtags\n";
+
+                isLoggedIn = true;
 
                 res.status = 201;
                 res.set_content(json{ {"ok", true} }.dump(), "application/json");
@@ -240,7 +241,10 @@ int main()
                     tags[i] = lines[6 + i];
 
                 // 3. Load it into the global user
-                currentUser.initUser(lines[0], lines[1], lines[2], lines[4], tags);
+                currentUser.initUser(type, lines[0], lines[1], lines[2], lines[4], tags);
+
+                // 4. Set login flag
+                isLoggedIn = true;
 
                 res.set_content(json{ {"ok", true}, {"id", lines[0]} }.dump(), "application/json");
             }
@@ -266,7 +270,7 @@ int main()
 
             isLoggedIn = false;
 
-            res.status = 201;
+            res.status = 200;
             res.set_content(json{ {"ok", true} }.dump(), "application/json");
         }
         catch (const std::exception& e) {
@@ -302,7 +306,63 @@ int main()
         }
         });
 
-    // Optionally serve your frontend files from the same server (avoids CORS entirely)
+    svr.Post("/api/updateprofile", [](const httplib::Request& req, httplib::Response& res) {
+        if (isLoggedIn) {
+            try {
+                json in = json::parse(req.body);
+                std::string name = in.at("name").get<std::string>();
+                std::string description = in.at("description").get<std::string>();
+                
+                std::string tags[5];
+
+                tags[0] = in.at("tag0").get<std::string>();
+                tags[1] = in.at("tag1").get<std::string>();
+                tags[2] = in.at("tag2").get<std::string>();
+                tags[3] = in.at("tag3").get<std::string>();
+                tags[4] = in.at("tag4").get<std::string>();
+
+                std::string fileloc = accountDir(currentUser.getType());
+
+                std::string id = currentUser.getId();
+                fileloc = fileloc.append(id);
+                fileloc = fileloc.append("/");
+                fileloc = fileloc.append(id);
+                fileloc = fileloc.append(".txt");
+
+                currentUser.updateProfile(name, description, tags);
+
+                std::ofstream out(fileloc);
+                out << id << "\n"
+                    << name << "\n"
+                    << currentUser.getEmail() << "\n"
+                    << "\n"
+                    << description << "\n"
+                    << "tags/\n"
+                    << tags[0] << "\n"
+                    << tags[1] << "\n"
+                    << tags[2] << "\n"
+                    << tags[3] << "\n"
+                    << tags[4] << "\n"
+                    << "/endtags\n";
+
+                res.status = 201;
+                res.set_content(json{ {"ok", true} }.dump(), "application/json");
+            }
+            catch (const json::exception& e) {
+                res.status = 400;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+            catch (const std::exception& e) {
+                res.status = 500;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+        }
+        else {
+            res.status = 400;
+            res.set_content(json{ {"error", "Not Logged In"} }.dump(), "application/json");
+        }
+        });
+
     svr.set_mount_point("/", "./public");
 
 
