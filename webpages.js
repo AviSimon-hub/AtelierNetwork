@@ -10,6 +10,9 @@
 
 /* Server (370Server.cpp) routes that exist right now:
    GET  /api/hello -> { "message": "Hello from C++" }
+   GET  /api/getprofilepublic/:type/:id -> one public profile (type "creators" or "orgs")
+   GET  /api/getjobpublic/:id           -> one job listing
+   POST /api/createaccount, /api/login, /api/logout, /api/updateprofile -> accounts
    POST /api/add   -> { "sum": ... }   (not used by the site) */
 
 
@@ -22,8 +25,11 @@
 
 /* Server (370Server.cpp) routes that exist right now:
    GET  /api/hello -> { "message": "Hello from C++" }
+   GET  /api/getprofilepublic/:type/:id -> one public profile (type "creators" or "orgs")
+   GET  /api/getjobpublic/:id           -> one job listing
+   POST /api/createaccount, /api/login, /api/logout, /api/updateprofile -> accounts
    POST /api/add   -> { "sum": ... }   (not used by the site)
- The server has no creator, job, or login routes yet, so this data lives in the
+ There are no "list everything" or upload routes yet, so this sample data lives in the
  browser and resets when the page is refreshed. */
 
 // ===================== Settings =====================
@@ -248,24 +254,25 @@ const organizations = [
   },
 ];
 
-// ===================== Accounts (front-end only) =====================
-/* IMPORTANT: Server has no login routes yet, so accounts are checked here in the browser.
-This is NOT secure: real passwords must be sent to the server, hashed, and checked there.
-When the back end adds routes (e.g. POST /api/login), replace logIn(), createAccount()
-and changePassword() with fetch() calls; the pages won't need to change. */
+// ===================== Accounts (server) =====================
+/* Logging in, creating accounts, logging out and saving your profile go through the server:
+     POST /api/createaccount  { type, name, email, password }      -> 201 { ok }
+     POST /api/login          { type, id, password }               -> { ok, id }
+     POST /api/logout                                              -> { ok }
+     POST /api/updateprofile  { name, description, tag0 ... tag4 } -> 201 { ok }
+   "type" is "creators" or "orgs". The server hashes passwords; the browser never stores them.
 
-// Demo logins (every sample account uses the password "atelier123"):
-//   maya@example.com (creator)   hiring@northside.example (organization)
-const accounts = [
-  ...creators.map((c) => ({ email: c.contactEmail, password: "atelier123", type: "creator", profileId: c.id })),
-  { email: "hiring@northside.example", password: "atelier123", type: "organization", profileId: "northside-venue" },
-];
+   Your username (id) is your public name in lowercase letters and numbers only, the same
+   rule the server uses: "John Test" -> "johntest".
 
-let currentUserId = null; // profile id of whoever is logged in (null = logged out)
+   The sample creators and organizations below can be browsed but not logged into,
+   because they only exist in this file, not on the server. */
 
-const findAccountByEmail = (email) =>
-  accounts.find((a) => a.email.toLowerCase() === email.trim().toLowerCase());
-const currentAccount = () => accounts.find((a) => a.profileId === currentUserId) || null;
+let currentUserId = null;      // username of whoever is logged in (null = logged out)
+let currentAccountInfo = null; // { type: "creator" | "organization", profileId, email }
+
+const currentAccount = () => currentAccountInfo;
+const serverTypeFor = (type) => (type === "creator" ? "creators" : "orgs");
 
 // The creator or organization record for a profile id
 function findProfile(id) {
@@ -279,23 +286,108 @@ function profileHref(id) {
   return null;
 }
 
-// Turns "Maya Rivera" into a unique id like "maya-rivera" (or "maya-rivera-2")
-function makeProfileId(name) {
-  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
-  let id = base;
-  for (let n = 2; findProfile(id); n++) id = `${base}-${n}`;
-  return id;
+// Same rule as the server's createaccount: keep ASCII letters and digits, lowercase
+function accountIdFromName(name) {
+  return String(name).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function logIn(email, password) {
-  const account = findAccountByEmail(email);
-  if (!account || account.password !== password) return false;
-  currentUserId = account.profileId;
-  return true;
+// Sends JSON to the server. Returns { ok, status, data }.
+// Throws a friendly error if the server can't be reached at all.
+async function postJson(path, body = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Can't reach the server. Is 370Server running?");
+  }
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
 }
 
-function logOut() {
+// The server allows one login at a time. If it still thinks someone is logged in
+// (for example after this page was refreshed), log that session out and try once more.
+async function postWithFreshSession(path, body) {
+  let result = await postJson(path, body);
+  if (!result.ok && /logged in already|already logged in/i.test(result.data.error || "")) {
+    await postJson("/api/logout");
+    result = await postJson(path, body);
+  }
+  return result;
+}
+
+// Puts a profile from the server into the creators or organizations list
+function storeProfile(type, id, fromServer) {
+  const list = type === "creator" ? creators : organizations;
+  let profile = list.find((p) => p.id === id);
+  if (!profile) {
+    profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", photo: null };
+    if (type === "creator") Object.assign(profile, { available: true, works: [] });
+    list.push(profile);
+  }
+  Object.assign(profile, fromServer);
+  profileLoads[`${type === "creator" ? "creators" : "organizations"}/${id}`] = "done";
+  return profile;
+}
+
+// After logging in or creating an account: remember who it is and load their profile
+async function startSession(type, id) {
+  const fromServer = await fetchPublicProfile(serverTypeFor(type), id);
+  const profile = storeProfile(type, id, fromServer);
+  currentUserId = id;
+  currentAccountInfo = { type, profileId: id, email: profile.contactEmail };
+  rememberLogin(type, id);
+}
+
+// Returns "" on success, or a message to show
+async function logIn(type, id, password) {
+  const { ok, status, data } = await postWithFreshSession("/api/login", { type: serverTypeFor(type), id, password });
+  if (!ok) {
+    if (status === 401) return "That username and password don't match an account.";
+    return data.error || `The server couldn't log you in (error ${status}).`;
+  }
+  try {
+    await startSession(type, data.id || id);
+  } catch {
+    return "You're logged in, but your profile couldn't be loaded from the server.";
+  }
+  return "";
+}
+
+// Returns "" on success, or { field: message } problems
+async function createAccount({ type, name, email, password }) {
+  const id = accountIdFromName(name);
+  // The server would overwrite an account with the same username, so check first
+  try {
+    await fetchPublicProfile(serverTypeFor(type), id);
+    return { name: `The username “${id}” is already taken. Add something to your name to make it different.` };
+  } catch {
+    // not found = the name is free
+  }
+  const { ok, status, data } = await postWithFreshSession("/api/createaccount", {
+    type: serverTypeFor(type), name: name.trim(), email: email.trim(), password,
+  });
+  if (!ok) return { form: data.error || `The server couldn't create the account (error ${status}).` };
+  try {
+    await startSession(type, id);
+  } catch {
+    return { form: "Your account was created, but your profile couldn't be loaded. Try logging in." };
+  }
+  return "";
+}
+
+async function logOut() {
+  try {
+    await postJson("/api/logout");
+  } catch {
+    // Server unreachable: still log out here
+  }
   currentUserId = null;
+  currentAccountInfo = null;
+  rememberLogin(null);
   ui.editingJobId = null;
   ui.jobDraft = null;
   ui.jobErrors = {};
@@ -306,21 +398,43 @@ function logOut() {
   ui.notice = "";
 }
 
-function createAccount({ type, name, email, password }) {
-  const id = makeProfileId(name);
-  if (type === "creator") {
-    creators.push({
-      id, name: name.trim(), color: AVATAR_COLORS[creators.length % AVATAR_COLORS.length],
-      location: "", available: true, tags: [], about: "", contactEmail: email.trim(), works: [],
-    });
-  } else {
-    organizations.push({
-      id, name: name.trim(), color: AVATAR_COLORS[organizations.length % AVATAR_COLORS.length],
-      location: "", about: "", contactEmail: email.trim(),
-    });
+// Saves name, description and tags. Returns "" on success, or a message.
+async function saveProfileToServer({ name, about, tags }) {
+  const padded = [...tags.slice(0, MAX_PROFILE_TAGS)];
+  while (padded.length < MAX_PROFILE_TAGS) padded.push(""); // the server expects exactly 5
+  const body = { name, description: about };
+  padded.forEach((t, i) => { body[`tag${i}`] = t; });
+
+  const { ok, status, data } = await postJson("/api/updateprofile", body);
+  if (ok) return "";
+  if (/not logged in/i.test(data.error || "")) return "not-logged-in";
+  return data.error || `The server couldn't save your profile (error ${status}).`;
+}
+
+// Keeps you logged in when the page is refreshed (this browser tab only)
+function rememberLogin(type, id) {
+  try {
+    if (type) sessionStorage.setItem("atelierLogin", JSON.stringify({ type, id }));
+    else sessionStorage.removeItem("atelierLogin");
+  } catch {
+    // storage blocked: you'll just need to log in again after a refresh
   }
-  accounts.push({ email: email.trim(), password, type, profileId: id });
-  currentUserId = id;
+}
+
+async function restoreLogin() {
+  let saved = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem("atelierLogin") || "null");
+  } catch {
+    return;
+  }
+  if (!saved) return;
+  try {
+    await startSession(saved.type, saved.id);
+  } catch {
+    rememberLogin(null);
+  }
+  render();
 }
 
 
@@ -395,12 +509,13 @@ const initials = (name) => name.split(" ").map((part) => part[0]).join("");
 
 // "2026-11-12" -> "11/12/2026"
 function formatDate(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return ""; // no date (e.g. jobs from the server)
   const [y, m, d] = iso.split("-");
   return `${m}/${d}/${y}`;
 }
 
 function breadcrumb(...crumbs) {
-  const items = [el("a", { href: "#/creators" }, "home")];
+  const items = [el("a", { href: "#home" }, "home")];  // app.js's home page
   crumbs.forEach((c) => {
     items.push(" › ");
     items.push(c.href ? el("a", { href: c.href }, c.label) : el("span", { "aria-current": "page" }, c.label));
@@ -827,10 +942,92 @@ function renderCreatorCard(creator) {
   );
 }
 
+// ===================== Loading profiles from the server =====================
+// Uses the server route GET /api/getprofilepublic/:type/:id   (type is "creators" or "orgs")
+// which returns { id, name, email, description, tags: [...] }  (older version: tag1..tag5)
+
+// Asks the server for one public profile and turns it into the shape this site uses.
+async function fetchPublicProfile(type, id) {
+  const url = `${API_BASE}/api/getprofilepublic/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Server answered ${res.status}`);
+  const data = await res.json();
+
+  // The server reads tags from fixed lines of the profile file, so when someone has fewer
+  // than 5 tags it also sends the "/endtags" marker and whatever comes after it (like media
+  // file names). Keep tags in order and stop at the first marker.
+  // Tags are user-entered, so there can be any number. If the server sends them as an
+  // array ("tags": [...]) use that; otherwise fall back to the older tag1..tag5 fields.
+  const sent = Array.isArray(data.tags) ? data.tags : [data.tag1, data.tag2, data.tag3, data.tag4, data.tag5];
+  const tags = [];
+  for (const t of sent) {
+    if (typeof t !== "string" || t.startsWith("/") || t.endsWith("/")) break;
+    if (/^default_tag\d+$/.test(t.trim())) continue; // placeholders the server gives new accounts
+    if (t.trim()) tags.push(t.trim());
+  }
+  const description = data.description === "add description..." ? "" : data.description; // new-account placeholder
+
+  return {
+    // id comes from the address we asked for, not data.id, so a typo in the file can't mix up profiles
+    name: data.name,
+    contactEmail: data.email,
+    about: description,
+    tags,
+  };
+}
+
+// Remembers which profiles have been asked for: "loading", "done" or "failed"
+const profileLoads = {};
+
+// Starts loading a profile once. When the answer arrives, the server's details are saved
+// into the creators or organizations list and the page is drawn again.
+//   kind: "creators" or "organizations" (the site's page names)
+function loadProfileFromServer(kind, id) {
+  const key = `${kind}/${id}`;
+  if (profileLoads[key]) return; // already asked
+  profileLoads[key] = "loading";
+
+  const list = kind === "creators" ? creators : organizations;
+  const serverType = kind === "creators" ? "creators" : "orgs";
+
+  fetchPublicProfile(serverType, id)
+    .then((fromServer) => {
+      let profile = list.find((p) => p.id === id);
+      if (!profile) {
+        // New to this browser: start with the extras the server doesn't send yet
+        profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "" };
+        if (kind === "creators") Object.assign(profile, { available: false, works: [] });
+        list.push(profile);
+      }
+      if (kind !== "creators") delete fromServer.tags; // organization pages don't show tags
+      Object.assign(profile, fromServer);
+      profileLoads[key] = "done";
+    })
+    .catch((err) => {
+      console.warn(`Couldn't load ${kind} "${id}" from the server:`, err);
+      profileLoads[key] = "failed";
+    })
+    .finally(() => {
+      // Redraw only if they're still looking at this profile
+      const route = getRoute();
+      if (route.section === kind && route.id === id) render();
+    });
+}
+
+// Shown while a profile the browser doesn't know yet is loading
+function profileLoadingPage(kind) {
+  return el("div", {},
+    breadcrumb({ label: kind, href: `#/${kind}` }, { label: "loading" }),
+    el("div", { className: "placeholder" }, el("p", { role: "status" }, "Loading profile…"))
+  );
+}
+
 // ===================== Creator profile page =====================
 
 function renderCreatorPage(creatorId) {
+  loadProfileFromServer("creators", creatorId); // get the latest details (only asks once)
   const creator = creators.find((c) => c.id === creatorId);
+  if (!creator && profileLoads[`creators/${creatorId}`] === "loading") return profileLoadingPage("creators");
   if (!creator) {
     return el("div", {},
       breadcrumb({ label: "creators", href: "#/creators" }, { label: "not found" }),
@@ -1022,7 +1219,8 @@ function profileListingsSection(profileId) {
                 el("a", { className: "my-listing-title", href: `#/jobs/${encodeURIComponent(job.id)}` }, job.title),
                 el("p", { className: "my-listing-meta" },
                   [type.label, job.location, job.pay].filter(Boolean).join(" · "),
-                  " · Posted ", el("time", { datetime: job.postedOn }, formatDate(job.postedOn))
+                  formatDate(job.postedOn) && " · Posted ",
+                  formatDate(job.postedOn) && el("time", { datetime: job.postedOn }, formatDate(job.postedOn))
                 )
               ),
               el("span", { className: `badge ${type.badge}` }, type.label)
@@ -1036,17 +1234,19 @@ function profileListingsSection(profileId) {
 //   #/organizations/:id
 
 function renderOrganizationPage(orgId) {
+  loadProfileFromServer("organizations", orgId); // get the latest details (only asks once)
   const org = organizations.find((o) => o.id === orgId);
+  if (!org && profileLoads[`organizations/${orgId}`] === "loading") return profileLoadingPage("organizations");
   if (!org) {
     return el("div", {},
-      breadcrumb({ label: "organizations", href: "#/organizations" }, { label: "not found" }),
+      breadcrumb({ label: "organizations", href: "#organizations" }, { label: "not found" }),
       el("div", { className: "placeholder" }, el("p", { role: "alert" }, "Organization not found."))
     );
   }
   const isOwner = org.id === currentUserId;
 
   return el("div", {},
-    breadcrumb({ label: "organizations", href: "#/organizations" }, { label: org.name }),
+    breadcrumb({ label: "organizations", href: "#organizations" }, { label: org.name }),
     el("article", { className: "profile", "aria-labelledby": "profile-name" },
       el("div", { className: "profile-head" },
         avatarBox(org, "profile-photo"),
@@ -1239,7 +1439,7 @@ function openJobDialog(jobId) {
   const dialog = el("dialog", { id: "job-dialog", className: "job-dialog", "aria-labelledby": "job-dialog-title" },
     el("div", { className: "job-dialog-bar" },
       el("span", { className: `badge ${type.badge}` }, type.label),
-      el("span", { className: "job-dialog-date" },
+      formatDate(job.postedOn) && el("span", { className: "job-dialog-date" },
         "Posted ", el("time", { datetime: job.postedOn }, formatDate(job.postedOn))
       ),
       el("button", {
@@ -1304,6 +1504,9 @@ const ACCOUNT_TABS = [
 function renderAccountPage(sub) {
   const account = currentAccount();
   if (!account) return renderAuthPage();
+  if (!findProfile(account.profileId)) {
+    return el("div", { className: "placeholder" }, el("p", { role: "status" }, "Loading your account…"));
+  }
 
   const tabs = ACCOUNT_TABS.filter((t) => !t.creatorOnly || account.type === "creator");
   const tab = tabs.find((t) => t.id === sub) ? sub : "profile";
@@ -1327,8 +1530,9 @@ function renderAccountPage(sub) {
         el("button", {
           type: "button",
           className: "btn btn-outline",
-          onClick: () => {
-            logOut();
+          onClick: async (e) => {
+            e.currentTarget.disabled = true;
+            await logOut();
             ui.authTab = "login";
             ui.notice = "You've been logged out.";
             if (location.hash === "#/account") render();
@@ -1418,23 +1622,55 @@ function afterSignIn() {
   document.getElementById("app").focus({ preventScroll: true });
 }
 
+// Disables a form's submit button while waiting for the server
+function setBusy(form, busy, busyText) {
+  const button = form.querySelector('button[type="submit"]');
+  if (!button) return;
+  if (busy) {
+    button.dataset.label = button.textContent;
+    button.textContent = busyText;
+  } else if (button.dataset.label) {
+    button.textContent = button.dataset.label;
+  }
+  button.disabled = busy;
+}
+
+function accountTypeChoice(idPrefix, chosen) {
+  return el("fieldset", { className: "field" },
+    el("legend", { className: "caps-label" }, "Account type"),
+    el("div", { className: "option-row" },
+      el("label", {}, el("input", { type: "radio", name: "type", value: "creator", checked: chosen !== "organization" }), "Creator"),
+      el("label", {}, el("input", { type: "radio", name: "type", value: "organization", checked: chosen === "organization" }), "Organization")
+    )
+  );
+}
+
 function renderLoginForm() {
   const errors = ui.authErrors;
   const form = el("form", {
     className: "auth-form",
     noValidate: true,
-    onSubmit: (e) => {
+    onSubmit: async (e) => {
       e.preventDefault();
       const data = new FormData(form);
-      const email = data.get("email");
+      const type = data.get("type");
+      const typed = data.get("username");
+      const id = accountIdFromName(typed); // "John Test" also works and becomes "johntest"
       const password = data.get("password");
-      ui.authDraft = { email };
+      ui.authDraft = { type, username: typed };
 
       const found = {};
-      if (!isEmail(email)) found.email = "Enter your email address.";
+      if (!id) found.username = "Enter your username.";
       if (!password) found.password = "Enter your password.";
-      if (Object.keys(found).length === 0 && !logIn(email, password)) {
-        found.form = "That email and password don't match an account.";
+      if (Object.keys(found).length === 0) {
+        setBusy(form, true, "Logging in…");
+        try {
+          const problem = await logIn(type, id, password);
+          if (problem) found.form = problem;
+        } catch (err) {
+          found.form = err.message;
+        }
+        setBusy(form, false);
       }
       ui.authErrors = found;
 
@@ -1450,10 +1686,14 @@ function renderLoginForm() {
     el("h2", { className: "auth-title" }, "Welcome back"),
     el("p", { className: "auth-sub" }, "Log in with your member credentials."),
     errors.form && el("p", { className: "error-banner", role: "alert" }, errors.form),
-    formField({ label: "Email", id: "login-email", name: "email", type: "email", value: ui.authDraft.email, error: errors.email, autocomplete: "email" }),
+    accountTypeChoice("login", ui.authDraft.type),
+    formField({
+      label: "Username", id: "login-username", name: "username", value: ui.authDraft.username,
+      error: errors.username, autocomplete: "username",
+      hint: "Your public name in lowercase with no spaces. “John Test” is johntest.",
+    }),
     passwordField({ label: "Password", id: "login-password", name: "password", error: errors.password, autocomplete: "current-password" }),
-    el("button", { type: "submit", className: "btn-block btn-block-orange" }, "Log in"),
-    el("p", { className: "hint demo-hint" }, "Demo account: maya@example.com / atelier123")
+    el("button", { type: "submit", className: "btn-block btn-block-orange" }, "Log in")
   );
   return form;
 }
@@ -1471,7 +1711,7 @@ function renderCreateForm() {
   const form = el("form", {
     className: "auth-form",
     noValidate: true,
-    onSubmit: (e) => {
+    onSubmit: async (e) => {
       e.preventDefault();
       const data = new FormData(form);
       const values = {
@@ -1485,23 +1725,35 @@ function renderCreateForm() {
       const found = {};
       if (!values.type) found.type = "Choose Creator or Organization.";
       if (!values.name.trim()) found.name = "Enter the name people will see.";
+      else if (!accountIdFromName(values.name)) found.name = "Your name needs at least one letter or number (A–Z, 0–9).";
       if (!isEmail(values.email)) found.email = "Enter a valid email address.";
-      else if (findAccountByEmail(values.email)) found.email = "An account with this email already exists. Try logging in.";
       if (values.password.length < MIN_PASSWORD) found.password = `Use at least ${MIN_PASSWORD} characters.`;
+
+      if (Object.keys(found).length === 0) {
+        setBusy(form, true, "Creating account…");
+        try {
+          const problems = await createAccount(values);
+          if (problems) Object.assign(found, problems);
+        } catch (err) {
+          found.form = err.message;
+        }
+        setBusy(form, false);
+      }
       ui.authErrors = found;
 
       if (Object.keys(found).length > 0) {
         render();
-        focusFirstError(found, (k) => `create-${k}`);
+        if (found.form) document.querySelector(".auth-form button[type=submit]").focus();
+        else focusFirstError(found, (k) => `create-${k}`);
         return;
       }
-      createAccount(values);
-      ui.notice = "Welcome to Atelier! Fill in your profile so people can find you.";
+      ui.notice = `Welcome to Atelier! Your username is ${currentUserId}. You'll use it to log in.`;
       afterSignIn();
     },
   },
     el("h2", { className: "auth-title" }, "Join Atelier"),
     el("p", { className: "auth-sub" }, "Choose the account type that best represents you."),
+    errors.form && el("p", { className: "error-banner", role: "alert" }, errors.form),
     el("fieldset", {
       className: "type-cards",
       "aria-describedby": errors.type ? "create-type-error" : undefined,
@@ -1511,7 +1763,10 @@ function renderCreateForm() {
       typeCard("organization", "Organization", "Post roles and represent your team.")
     ),
     errors.type && el("p", { id: "create-type-error", className: "error" }, errors.type),
-    formField({ label: "Public name", id: "create-name", name: "name", value: draft.name, error: errors.name, autocomplete: "name" }),
+    formField({
+      label: "Public name", id: "create-name", name: "name", value: draft.name, error: errors.name, autocomplete: "name",
+      hint: "Your username will be this name in lowercase with no spaces or symbols.",
+    }),
     formField({ label: "Email", id: "create-email", name: "email", type: "email", value: draft.email, error: errors.email, autocomplete: "email" }),
     passwordField({
       label: "Password", id: "create-password", name: "password", error: errors.password,
@@ -1533,27 +1788,47 @@ function renderEditProfile(account, profile) {
   const form = el("form", {
     className: "stack-form",
     noValidate: true,
-    onSubmit: (e) => {
+    onSubmit: async (e) => {
       e.preventDefault();
       addPendingTags(form);
       const data = new FormData(form);
       const values = {
         name: data.get("name").trim(),
         location: data.get("location").trim(),
-        contactEmail: data.get("contactEmail").trim(),
         about: data.get("about").trim(),
       };
       const extra = isCreator ? { tags: data.getAll("tags"), available: data.get("available") === "yes" } : {};
 
       const found = {};
       if (!values.name) found.name = "Enter the name people will see.";
-      if (!isEmail(values.contactEmail)) found.contactEmail = "Enter a valid email address.";
+
+      if (Object.keys(found).length === 0) {
+        setBusy(form, true, "Saving…");
+        try {
+          // Organizations don't edit tags here, so send the ones they already have
+          const problem = await saveProfileToServer({
+            name: values.name, about: values.about, tags: isCreator ? extra.tags : profile.tags || [],
+          });
+          if (problem === "not-logged-in") {
+            await logOut();
+            ui.authTab = "login";
+            ui.notice = "The server logged you out (it may have restarted). Please log in again.";
+            render();
+            return;
+          }
+          if (problem) found.form = problem;
+        } catch (err) {
+          found.form = err.message;
+        }
+        setBusy(form, false);
+      }
       ui.profileErrors = found;
 
       if (Object.keys(found).length > 0) {
-        ui.profileDraft = { ...values, ...extra };
+        ui.profileDraft = { ...profile, ...values, ...extra };
         render();
-        focusFirstError(found, (k) => `profile-${k}`);
+        if (found.form) document.getElementById("profile-name").focus();
+        else focusFirstError(found, (k) => `profile-${k}`);
         return;
       }
 
@@ -1564,19 +1839,24 @@ function renderEditProfile(account, profile) {
       document.getElementById("panel-title").focus();
     },
   },
+    errors.form && el("p", { className: "error-banner", role: "alert" }, errors.form),
     formField({ label: "Public name", id: "profile-name", name: "name", value: shown.name, error: errors.name, autocomplete: "name" }),
     el("div", { className: "form-grid" },
-      formField({ label: "Location", id: "profile-location", name: "location", value: shown.location, placeholder: "City, State or Remote" }),
       formField({
-        label: "Contact email", id: "profile-contactEmail", name: "contactEmail", type: "email",
-        value: shown.contactEmail, error: errors.contactEmail, hint: "Shown on your profile so people can reach you.",
-      })
+        label: "Location", id: "profile-location", name: "location", value: shown.location, placeholder: "City, State or Remote",
+        hint: "Saved in this browser only. The server doesn't store locations yet.",
+      }),
+      el("div", { className: "field" },
+        el("span", { className: "caps-label" }, "Contact email"),
+        el("p", { className: "readonly-value" }, profile.contactEmail),
+        el("p", { className: "hint" }, "Your account email, shown on your profile. Changing it isn't available yet.")
+      )
     ),
     formField({ label: "About", id: "profile-about", name: "about", value: shown.about, multiline: true, rows: "5" }),
 
     isCreator && el("label", { className: "check-row" },
       el("input", { type: "checkbox", name: "available", value: "yes", checked: shown.available }),
-      "Available for work"
+      "Available for work (saved in this browser only for now)"
     ),
 
     isCreator && tagInput({
@@ -1593,7 +1873,9 @@ function renderEditProfile(account, profile) {
   return el("div", {},
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Edit profile"),
     el("p", { className: "panel-sub" },
-      isCreator ? "These details shape your public creator profile." : "These details appear on your job listings."
+      isCreator
+        ? "These details shape your public creator profile. Name, about and tags are saved to the server."
+        : "These details appear on your profile and job listings. Name and about are saved to the server."
     ),
     noticeBanner(),
     renderPhotoUploader(profile, isCreator ? "Profile photo" : "Logo or photo"),
@@ -1951,7 +2233,10 @@ function renderManagePortfolio(profile) {
 
   return el("div", {},
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Portfolio"),
-    el("p", { className: "panel-sub" }, `Show your work. Each piece can have up to ${MAX_MEDIA} images and audio tracks.`),
+    el("p", { className: "panel-sub" },
+      `Show your work. Each piece can have up to ${MAX_MEDIA} images and audio tracks. ` +
+      "Work is saved in this browser only until the server can store uploads."
+    ),
     noticeBanner(),
     form,
     el("h3", { className: "section-heading section-heading-yellow" }, `Your work (${profile.works.length})`),
@@ -2117,7 +2402,10 @@ function renderManageJobs(profile) {
 
   return el("div", {},
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Manage jobs"),
-    el("p", { className: "panel-sub" }, "Publish an opportunity on the jobs page, or update one you've posted."),
+    el("p", { className: "panel-sub" },
+      "Publish an opportunity on the jobs page, or update one you've posted. " +
+      "Listings are saved in this browser only until the server can store them."
+    ),
     noticeBanner(),
     form,
     el("h3", { className: "section-heading section-heading-orange" }, `Your listings (${myJobs.length})`),
@@ -2128,55 +2416,18 @@ function renderManageJobs(profile) {
 // ----- Settings -----
 
 function renderSettings(account) {
-  const errors = ui.passwordErrors;
-
-  const form = el("form", {
-    className: "stack-form narrow",
-    noValidate: true,
-    onSubmit: (e) => {
-      e.preventDefault();
-      const data = new FormData(form);
-      const current = data.get("current");
-      const next = data.get("next");
-      const confirm = data.get("confirm");
-
-      const found = {};
-      if (current !== account.password) found.current = "Your current password is incorrect.";
-      if (next.length < MIN_PASSWORD) found.next = `Use at least ${MIN_PASSWORD} characters.`;
-      else if (next === current) found.next = "Choose a password that's different from your current one.";
-      if (confirm !== next) found.confirm = "Passwords don't match.";
-      ui.passwordErrors = found;
-
-      if (Object.keys(found).length > 0) {
-        render();
-        focusFirstError(found, (k) => `pw-${k}`);
-        return;
-      }
-      account.password = next; // Later: send to the server instead
-      ui.notice = "Your password was updated.";
-      render();
-      document.getElementById("panel-title").focus();
-    },
-  },
-    passwordField({ label: "Current password", id: "pw-current", name: "current", error: errors.current, autocomplete: "current-password" }),
-    passwordField({ label: "New password", id: "pw-next", name: "next", error: errors.next, autocomplete: "new-password" }),
-    passwordField({
-      label: "Confirm new password", id: "pw-confirm", name: "confirm", error: errors.confirm,
-      hint: `Your new password must be at least ${MIN_PASSWORD} characters.`, autocomplete: "new-password",
-    }),
-    el("div", {}, el("button", { type: "submit", className: "btn-solid btn-solid-blue" }, "Update password"))
-  );
-
   return el("div", {},
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Settings"),
     el("p", { className: "panel-sub" }, "Security and account information."),
     noticeBanner(),
-    el("dl", { className: "info-grid" },
+    el("dl", { className: "info-grid info-grid-3" },
+      el("div", {}, el("dt", {}, "Username"), el("dd", {}, account.profileId)),
       el("div", {}, el("dt", {}, "Email"), el("dd", {}, account.email)),
       el("div", {}, el("dt", {}, "Account type"), el("dd", {}, account.type === "creator" ? "Creator" : "Organization"))
     ),
     el("h3", { className: "section-heading section-heading-purple" }, "Change password"),
-    form
+    // The server has no change-password route yet. When it does, put the form back here.
+    el("p", { className: "muted-text" }, "Changing your password isn't available yet.")
   );
 }
 
@@ -2196,46 +2447,97 @@ function renderSettings(account) {
 
 // ===================== Router =====================
 
+// ===================== Sharing the page with the home page (app.js) =====================
+// index.html holds two front ends:
+//   app.js      (other front-end coder)  #home or no hash = home search page, #organizations = organization list
+//   webpages.js (this file)              every address that starts with "#/", drawn inside <main id="app">
+// app.js must load BEFORE this file, so its hashchange code runs first and this file can tidy up after it.
+// This file never edits app.js; it only shows/hides the pages and links into the shared header.
+
+const homePageEl = () => document.getElementById("homePage");  // app.js home page
+const orgPageEl = () => document.getElementById("orgPage");    // app.js organization list
+const sharedHeader = () => document.getElementById("siteHeader");
+
+// Point the shared header's creators / jobs / my account links at this file's pages.
+// (organizations stays on app.js's own page.)
+function linkSharedNav() {
+  const targets = { creators: "#/creators", jobs: "#/jobs", account: "#/account" };
+  for (const [nav, href] of Object.entries(targets)) {
+    const link = document.querySelector(`.main-nav a[data-nav="${nav}"]`);
+    if (link) link.setAttribute("href", href);
+  }
+}
+
+// ===================== Router =====================
+
+// Only addresses that start with "#/" belong to this file. Anything else is app.js's.
 function getRoute() {
-  const parts = (location.hash || "#/creators").replace(/^#\/?/, "").split("/");
-  return { section: parts[0] || "creators", id: parts[1] ? decodeURIComponent(parts[1]) : null };
+  if (!location.hash.startsWith("#/")) return { section: null, id: null };
+  const parts = location.hash.slice(2).split("/");
+  return { section: parts[0] || null, id: parts[1] ? decodeURIComponent(parts[1]) : null };
 }
 
 function render() {
   // Remember which control had focus so keyboard users don't lose their place
   const focusedId = document.activeElement && document.activeElement.id;
   const route = getRoute();
+  const app = document.getElementById("app");
 
   // Remove an old job pop-up before drawing (removing it does not count as "closing" it)
   const oldDialog = document.getElementById("job-dialog");
   if (oldDialog) oldDialog.remove();
 
-  let page;
-  if (route.section === "creators" && route.id) page = renderCreatorPage(route.id);
-  else if (route.section === "creators") page = renderCreatorSearchPage();
-  else if (route.section === "jobs") page = renderJobsPage();
-  else if (route.section === "organizations" && route.id) page = renderOrganizationPage(route.id);
-  else if (route.section === "organizations") page = renderPlaceholder("organizations");
-  else if (route.section === "account") page = renderAccountPage(route.id);
-  else page = renderPlaceholder("page not found");
+  // "#/organizations" (no id) means the organization list, which is app.js's page
+  if (route.section === "organizations" && !route.id) {
+    location.replace("#organizations");
+    return;
+  }
 
-  document.getElementById("app").replaceChildren(page);
+  const mine = route.section !== null;
+  app.hidden = !mine;
+  document.body.classList.toggle("atelier-app-page", mine);
 
-  if (route.section === "jobs" && route.id) openJobDialog(route.id);
-
-  document.querySelectorAll("[data-nav]").forEach((link) => {
-    const current = link.dataset.nav === route.section;
+  // Shared nav highlight: on app.js's pages only clear this file's links (app.js handles organizations)
+  document.querySelectorAll(".main-nav a[data-nav]").forEach((link) => {
+    if (!mine && link.dataset.nav === "organizations") return;
+    const current = mine && link.dataset.nav === route.section;
     link.classList.toggle("active", current);
     if (current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
 
-  syncHeaderSearch(route.section === "jobs" ? "jobs" : "creators");
-
-  if (focusedId && !document.getElementById("header-search").contains(document.getElementById(focusedId))) {
-    const again = document.getElementById(focusedId);
-    if (again) again.focus();
+  if (!mine) {
+    app.replaceChildren();
+    restoreSharedHeaderSearch();
+    return; // app.js shows its own page
   }
+
+  // Hide app.js's pages while one of these is showing
+  if (homePageEl()) homePageEl().hidden = true;
+  if (orgPageEl()) orgPageEl().hidden = true;
+  // Show the shared header search on the search pages
+  if (sharedHeader()) sharedHeader().classList.toggle("has-search", route.section === "creators" || route.section === "jobs");
+
+  let page;
+  if (route.section === "creators" && route.id) page = renderCreatorPage(route.id);
+  else if (route.section === "creators") page = renderCreatorSearchPage();
+  else if (route.section === "jobs") page = renderJobsPage();
+  else if (route.section === "organizations") page = renderOrganizationPage(route.id);
+  else if (route.section === "account") page = renderAccountPage(route.id);
+  else page = renderPlaceholder("page not found");
+
+  app.replaceChildren(page);
+
+  if (route.section === "jobs" && route.id) {
+    if (jobs.some((j) => j.id === route.id)) openJobDialog(route.id);
+    else loadJobFromServer(route.id); // not in the browser yet: ask the server, then open it
+  }
+
+  syncHeaderSearch(route.section);
+
+  const header = sharedHeader();
+  const focused = focusedId && document.getElementById(focusedId);
+  if (focused && !(header && header.contains(focused))) focused.focus();
 }
 
 let lastRoute = getRoute();
@@ -2266,55 +2568,160 @@ window.addEventListener("hashchange", () => {
   ui.workDraft = null;
   ui.workErrors = {};
   ui.confirmDeleteJobId = null;
-  window.scrollTo(0, 0);
+  if (route.section) window.scrollTo(0, 0);
   render();
-  document.getElementById("app").focus({ preventScroll: true }); // screen readers start at the new page
+  if (route.section) document.getElementById("app").focus({ preventScroll: true }); // screen readers start at the new page
 });
 
-// ===================== Header search =====================
+// ===================== Searches from app.js's forms =====================
+// These listen to the forms app.js draws, without changing app.js.
 
-function fillTagOptions(section, selected) {
-  const tagSelect = document.getElementById("search-tag");
-  const list = tagsInUse(section === "jobs" ? "jobs" : "creators");
-  tagSelect.replaceChildren(
-    el("option", { value: "All" }, "all tags"),
-    ...list.map((t) => el("option", { value: t }, t))
-  );
-  tagSelect.value = list.includes(selected) ? selected : "All";
-}
-
-// Make the header search show what the current page is filtered by
-function syncHeaderSearch(section) {
-  document.getElementById("search-section").value = section;
-  document.getElementById("search-keyword").value = section === "jobs" ? ui.jobQuery : ui.creatorQuery;
-  fillTagOptions(section, section === "jobs" ? ui.jobTag : ui.creatorTag);
-}
-
-function setupHeaderSearch() {
-  const form = document.getElementById("header-search");
-  const sectionSelect = document.getElementById("search-section");
-
-  sectionSelect.addEventListener("change", () => fillTagOptions(sectionSelect.value, "All"));
-
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const keyword = document.getElementById("search-keyword").value.trim();
-    const tag = document.getElementById("search-tag").value;
-
-    if (sectionSelect.value === "jobs") {
-      ui.jobQuery = keyword;
-      ui.jobTag = tag;
-      ui.jobLocation = "All";
-    } else {
-      ui.creatorQuery = keyword;
-      ui.creatorTag = tag;
+// Header search: app.js handles "organizations". For creators or jobs it would send people
+// back to the home page, so this catches those first and opens the results page instead.
+function setupSharedHeaderSearch() {
+  document.addEventListener("submit", (e) => {
+    if (!e.target || e.target.id !== "orgSearchForm") return;
+    const type = document.getElementById("orgSearchType").value;
+    if (type === "organizations") {
+      // app.js filters its list; make sure that list is the page being shown
+      if (location.hash !== "#organizations") location.hash = "#organizations";
+      return;
     }
+    e.preventDefault();
+    e.stopPropagation(); // app.js's handler doesn't run for creators / jobs
+    const keyword = document.getElementById("orgSearchInput").value.trim();
+    const tag = document.getElementById("orgTagSelect").value || "All";
+    openResults(type, keyword, tag ? [tag] : []);
+  }, true); // "true" = runs before app.js's own listener on the form
+}
 
-    const target = `#/${sectionSelect.value}`;
-    if (location.hash === target) render();
-    else location.hash = target; // hashchange will render
-    document.getElementById("app").focus({ preventScroll: true });
+// Home page search (app.js): when creators or jobs are ticked, show those results.
+// app.js still handles "organizations only" itself.
+function setupHomeSearch() {
+  const homeForm = document.getElementById("searchForm");
+  if (!homeForm) return;
+  homeForm.addEventListener("submit", () => {
+    const types = [...homeForm.querySelectorAll('input[name="type"]:checked')].map((b) => b.value);
+    const tags = [...homeForm.querySelectorAll('input[name="tag"]:checked')].map((b) => b.value);
+    const keyword = document.getElementById("keywords").value.trim();
+    const target = types.includes("creators") ? "creators" : types.includes("jobs") ? "jobs" : null;
+    if (target) openResults(target, keyword, tags);
   });
+}
+
+// Fills in the search for the creators or jobs page and goes there.
+// These pages filter by one tag at a time, so only the first ticked tag is used.
+function openResults(section, keyword, tags) {
+  const tag = tags.length ? tags[0] : "All";
+  if (section === "jobs") {
+    ui.jobQuery = keyword;
+    ui.jobTag = tag;
+    ui.jobLocation = "All";
+  } else {
+    ui.creatorQuery = keyword;
+    ui.creatorTag = tag;
+  }
+  const target = `#/${section}`;
+  if (location.hash === target) render();
+  else location.hash = target;
+}
+
+// Keep the shared header search showing what this page is filtered by.
+// What app.js had typed there is saved first and put back on app.js's pages.
+let savedOrgSearch = null;
+
+function syncHeaderSearch(section) {
+  if (section !== "creators" && section !== "jobs") return;
+  const typeSelect = document.getElementById("orgSearchType");
+  const input = document.getElementById("orgSearchInput");
+  if (!typeSelect || !input) return;
+  if (!savedOrgSearch) savedOrgSearch = { type: typeSelect.value, text: input.value };
+  typeSelect.value = section;
+  input.value = section === "jobs" ? ui.jobQuery : ui.creatorQuery;
+}
+
+function restoreSharedHeaderSearch() {
+  if (!savedOrgSearch) return;
+  const typeSelect = document.getElementById("orgSearchType");
+  const input = document.getElementById("orgSearchInput");
+  if (typeSelect) typeSelect.value = "organizations"; // app.js's search is for organizations
+  if (input) input.value = savedOrgSearch.text;
+  savedOrgSearch = null;
+}
+
+// ===================== Loading jobs from the server =====================
+// Uses GET /api/getjobpublic/:id, which returns
+//   { id, type, header, accountname, accountid, compensation, location, description, tag1, tag2, tag3 }
+// There's no "list all jobs" route yet, so a server job opens by its address, e.g. #/jobs/testjob
+
+const jobLoads = {};
+
+async function fetchPublicJob(id) {
+  const res = await fetch(`${API_BASE}/api/getjobpublic/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`Server answered ${res.status}`);
+  const data = await res.json();
+
+  // Same tag handling as profiles: use a "tags" array if sent, otherwise tag1..tag3 up to the first marker
+  const sent = Array.isArray(data.tags) ? data.tags : [data.tag1, data.tag2, data.tag3];
+  const tags = [];
+  for (const t of sent) {
+    if (typeof t !== "string" || t.startsWith("/") || t.endsWith("/")) break;
+    if (t.trim()) tags.push(t.trim().toLowerCase());
+  }
+  const forHire = /for.?hire/i.test(data.type || "");
+
+  return {
+    id,
+    listingType: forHire ? "for-hire" : "hiring",
+    title: data.header,
+    postedBy: data.accountid,
+    postedByName: data.accountname,
+    pay: data.compensation,
+    location: data.location,
+    description: data.description,
+    tags,
+    contactEmail: "",
+    postedOn: "", // the job file doesn't have a date yet
+  };
+}
+
+function loadJobFromServer(id) {
+  if (jobLoads[id]) return;
+  jobLoads[id] = "loading";
+  fetchPublicJob(id)
+    .then((job) => {
+      if (!jobs.some((j) => j.id === id)) jobs.push(job);
+      jobLoads[id] = "done";
+      loadPosterFromServer(job.postedBy); // so the poster's name can link to their profile
+    })
+    .catch((err) => {
+      console.warn(`Couldn't load job "${id}" from the server:`, err);
+      jobLoads[id] = "failed";
+    })
+    .finally(() => {
+      const route = getRoute();
+      if (route.section === "jobs" && route.id === id) render();
+    });
+}
+
+// A job only says the poster's id, not whether they're a creator or an organization,
+// so try creators first, then organizations.
+function loadPosterFromServer(id) {
+  if (!id || findProfile(id)) return;
+  fetchPublicProfile("creators", id)
+    .then((p) => ({ kind: "creators", p }))
+    .catch(() => fetchPublicProfile("orgs", id).then((p) => ({ kind: "organizations", p })))
+    .then(({ kind, p }) => {
+      if (findProfile(id)) return;
+      const list = kind === "creators" ? creators : organizations;
+      const profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", ...p };
+      if (kind === "creators") Object.assign(profile, { available: false, works: [] });
+      else delete profile.tags;
+      list.push(profile);
+      profileLoads[`${kind}/${id}`] = "done";
+      if (getRoute().section === "jobs") render();
+    })
+    .catch(() => console.warn(`Couldn't find a profile for "${id}" on the server.`));
 }
 
 // ===================== Placeholder pages =====================
@@ -2333,6 +2740,7 @@ function renderPlaceholder(title) {
 
 async function checkServer() {
   const status = document.getElementById("server-status");
+  if (!status) return;
   try {
     const response = await fetch(`${API_BASE}/api/hello`);
     if (!response.ok) throw new Error();
@@ -2346,8 +2754,11 @@ async function checkServer() {
 }
 
 // ===================== Start =====================
+// No address = app.js's home page, so this file doesn't redirect anywhere.
 
-setupHeaderSearch();
-if (!location.hash) location.replace("#/creators");
+linkSharedNav();
+setupSharedHeaderSearch();
+setupHomeSearch();
 render();
 checkServer();
+restoreLogin(); // stay logged in after a refresh
