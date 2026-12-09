@@ -270,6 +270,8 @@ int main()
 
             isLoggedIn = false;
 
+            //could clear user class here but will be overwritten on next login
+
             res.status = 200;
             res.set_content(json{ {"ok", true} }.dump(), "application/json");
         }
@@ -344,6 +346,127 @@ int main()
                     << tags[3] << "\n"
                     << tags[4] << "\n"
                     << "/endtags\n";
+
+                res.status = 201;
+                res.set_content(json{ {"ok", true} }.dump(), "application/json");
+            }
+            catch (const json::exception& e) {
+                res.status = 400;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+            catch (const std::exception& e) {
+                res.status = 500;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+        }
+        else {
+            res.status = 400;
+            res.set_content(json{ {"error", "Not Logged In"} }.dump(), "application/json");
+        }
+        });
+
+    svr.Post("/api/createjob", [](const httplib::Request& req, httplib::Response& res) {
+        if (isLoggedIn) {
+            try {
+                json in = json::parse(req.body);
+                std::string type = in.at("type").get<std::string>();
+                std::string userId = currentUser.getId();
+                std::string userName = currentUser.getName();
+                std::string header = in.at("header").get<std::string>();
+                std::string compensation = in.at("compensation").get<std::string>();
+                std::string location = in.at("location").get<std::string>();
+                std::string description = in.at("description").get<std::string>();
+
+                std::string tags[3];
+
+                tags[0] = in.at("tag0").get<std::string>();
+                tags[1] = in.at("tag1").get<std::string>();
+                tags[2] = in.at("tag2").get<std::string>();
+
+                std::string jobId;
+                for (unsigned char c : header) {
+                    if (std::isalnum(c) && c < 128) {          // ASCII letters and digits only
+                        jobId += static_cast<char>(std::tolower(c));
+                    }
+                }
+
+                std::string fileloc = "jobs/";
+                fileloc = fileloc.append(jobId);
+                fileloc = fileloc.append(".txt");
+
+                std::ofstream out(fileloc);
+                out << jobId << "\n"
+                    << type << "\n"
+                    << header << "\n"
+                    << userName << "\n"
+                    << userId << "\n"
+                    << compensation << "\n"
+                    << location << "\n"
+                    << description << "\n"
+                    << "tags/\n"
+                    << tags[0] << "\n"
+                    << tags[1] << "\n"
+                    << tags[2] << "\n"
+                    << "/endtags\n";
+
+                res.status = 201;
+                res.set_content(json{ {"ok", true} }.dump(), "application/json");
+            }
+            catch (const json::exception& e) {
+                res.status = 400;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+            catch (const std::exception& e) {
+                res.status = 500;
+                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
+            }
+        }
+        else {
+            res.status = 400;
+            res.set_content(json{ {"error", "Not Logged In"} }.dump(), "application/json");
+        }
+        });
+
+    svr.Post("/api/deletejob", [](const httplib::Request& req, httplib::Response& res) {
+        if (isLoggedIn) {
+            try {
+                json in = json::parse(req.body);
+                std::string jobId = in.at("jobId").get<std::string>();
+                std::string userId = currentUser.getId();
+                std::string userName = currentUser.getName();
+
+                std::string fileloc = "jobs/";
+                fileloc = fileloc.append(jobId);
+                fileloc = fileloc.append(".txt");
+
+                if (!fs::exists(fileloc)) {
+                    res.status = 500;
+                    res.set_content(json{ {"error", "profile file missing"} }.dump(), "application/json");
+                    return;
+                }
+
+                {
+                    std::ifstream openedfile(fileloc);
+                    std::string line;
+                    for (int i = 1; i <= 5; ++i) {
+                        if (!std::getline(openedfile, line)) {
+                            res.status = 500;
+                            res.set_content(json{ {"error", "file is too small"} }.dump(), "application/json");
+                            return;
+                        }
+                    }
+
+
+
+                    if (line != userId) {
+                        res.status = 401;
+                        res.set_content(json{ {"error", "account does not own job"} }.dump(), "application/json");
+                        return;
+                    }
+
+                }
+
+                std::remove("data/config.txt");
 
                 res.status = 201;
                 res.set_content(json{ {"ok", true} }.dump(), "application/json");

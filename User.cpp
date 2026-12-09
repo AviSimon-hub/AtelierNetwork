@@ -42,3 +42,7 @@ string User::getEmail() {
 string User::getType() {
 	return type;
 }
+
+string User::getName() {
+	return name;
+}
