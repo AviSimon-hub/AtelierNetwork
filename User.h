@@ -28,4 +28,6 @@ public:
 
 	string getType();
 
+	string getName();
+
 };
