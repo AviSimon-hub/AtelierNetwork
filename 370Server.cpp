@@ -1,4 +1,5 @@
 
+//370Server.cpp
 #include "httplib.h"
 #include "json.hpp"
 #include <iostream>
@@ -93,6 +94,10 @@ int main()
                 {"tag3", filelines.at(8)},
                 {"tag4", filelines.at(9)},
                 {"tag5", filelines.at(10)},
+                {"job1", filelines.at(13)},
+                {"job2", filelines.at(14)},
+                {"job3", filelines.at(15)},
+                {"location", filelines.at(17)},
             };
             res.set_content(out.dump(), "application/json");
         }
@@ -163,7 +168,9 @@ int main()
 
                 std::string defDesc = "add description...";
                 std::string defTags[5] = { "default_tag0",  "default_tag1" , "default_tag2", "default_tag3", "default_tag4" };
-                currentUser.initUser(type, id, name, email, defDesc, defTags); 
+                std::string tempJobs[3] = { "", "", "" };
+                std::string defLocation = "no location";
+                currentUser.initUser(type, id, name, email, defDesc, defTags, tempJobs, defLocation);
 
                 std::ofstream out(profileFile);
                 out << id << "\n"
@@ -177,7 +184,13 @@ int main()
                     << defTags[2] << "\n"
                     << defTags[3] << "\n"
                     << defTags[4] << "\n"
-                    << "/endtags\n";
+                    << "/endtags\n"
+                    << "jobs/\n"
+                    << "\n"
+                    << "\n"
+                    << "\n"
+                    << "/endjobs\n"
+                    << defLocation << "\n";
 
                 isLoggedIn = true;
 
@@ -230,18 +243,23 @@ int main()
 
                 // Layout (0-based): 0 id, 1 name, 2 email, 3 blank, 4 description,
                 // 5 "tags/", 6-10 tags, 11 "/endtags"
-                if (lines.size() < 11) {
+                if (lines.size() < 18) {
                     res.status = 500;
                     res.set_content(json{ {"error", "profile file missing or malformed"} }.dump(), "application/json");
                     return;
                 }
 
                 std::string tags[5];
-                for (int i = 0; i < 5; ++i)
+                for (int i = 0; i < 5; ++i) {
                     tags[i] = lines[6 + i];
+                }
+
+                std::string jobs[3];
+                for (int i = 0; i < 3; ++i)
+                    jobs[i] = lines[13 + i];
 
                 // 3. Load it into the global user
-                currentUser.initUser(type, lines[0], lines[1], lines[2], lines[4], tags);
+                currentUser.initUser(type, lines[0], lines[1], lines[2], lines[4], tags, jobs, lines[17]);
 
                 // 4. Set login flag
                 isLoggedIn = true;
@@ -323,6 +341,8 @@ int main()
                 tags[3] = in.at("tag3").get<std::string>();
                 tags[4] = in.at("tag4").get<std::string>();
 
+                std::string location = in.at("location").get<std::string>();
+
                 std::string fileloc = accountDir(currentUser.getType());
 
                 std::string id = currentUser.getId();
@@ -331,7 +351,7 @@ int main()
                 fileloc = fileloc.append(id);
                 fileloc = fileloc.append(".txt");
 
-                currentUser.updateProfile(name, description, tags);
+                currentUser.updateProfile(name, description, tags, location);
 
                 std::ofstream out(fileloc);
                 out << id << "\n"
@@ -345,7 +365,13 @@ int main()
                     << tags[2] << "\n"
                     << tags[3] << "\n"
                     << tags[4] << "\n"
-                    << "/endtags\n";
+                    << "/endtags\n"
+                    << "jobs/\n"
+                    << currentUser.getJob(0) << "\n"
+                    << currentUser.getJob(1) << "\n"
+                    << currentUser.getJob(2) << "\n"
+                    << "/endjobs\n"
+                    << location << "\n";
 
                 res.status = 201;
                 res.set_content(json{ {"ok", true} }.dump(), "application/json");
@@ -387,6 +413,46 @@ int main()
                 for (unsigned char c : header) {
                     if (std::isalnum(c) && c < 128) {          // ASCII letters and digits only
                         jobId += static_cast<char>(std::tolower(c));
+                    }
+                }
+
+                for (int i = 0; i < 3; i++) {
+                    if (!currentUser.checkJobActive(i)) {
+                        currentUser.addJob(jobId, i);
+
+                        //this lowkey sucks but idgaf
+                        std::string ufileloc = accountDir(currentUser.getType());
+                        ufileloc = ufileloc.append(userId);
+                        ufileloc = ufileloc.append("/");
+                        ufileloc = ufileloc.append(userId);
+                        ufileloc = ufileloc.append(".txt");
+                        std::ofstream out(ufileloc);
+                        out << userId << "\n"
+                            << currentUser.getName() << "\n"
+                            << currentUser.getEmail() << "\n"
+                            << "\n"
+                            << currentUser.getDescription() << "\n"
+                            << "tags/\n"
+                            << currentUser.getTag(0) << "\n"
+                            << currentUser.getTag(1) << "\n"
+                            << currentUser.getTag(2) << "\n"
+                            << currentUser.getTag(3) << "\n"
+                            << currentUser.getTag(4) << "\n"
+                            << "/endtags\n"
+                            << "jobs/\n"
+                            << currentUser.getJob(0) << "\n"
+                            << currentUser.getJob(1) << "\n"
+                            << currentUser.getJob(2) << "\n"
+                            << "/endjobs\n"
+                            << currentUser.getLocation() << "\n";
+                        //end of ts
+
+                        break;
+                    }
+                    else if (i == 2) {
+                        res.status = 400;
+                        res.set_content(json{ {"error", "No Available Job Slots"} }.dump(), "application/json");
+                        return;
                     }
                 }
 
@@ -439,6 +505,7 @@ int main()
                 fileloc = fileloc.append(jobId);
                 fileloc = fileloc.append(".txt");
 
+
                 if (!fs::exists(fileloc)) {
                     res.status = 500;
                     res.set_content(json{ {"error", "profile file missing"} }.dump(), "application/json");
@@ -456,8 +523,6 @@ int main()
                         }
                     }
 
-
-
                     if (line != userId) {
                         res.status = 401;
                         res.set_content(json{ {"error", "account does not own job"} }.dump(), "application/json");
@@ -466,7 +531,47 @@ int main()
 
                 }
 
-                std::remove("data/config.txt");
+                for (int i = 0; i < 3; i++) {
+                    if (currentUser.getJob(i) == jobId) {
+                        currentUser.addJob("", i);
+
+                        //this lowkey sucks but idgaf
+                        std::string ufileloc = accountDir(currentUser.getType());
+                        ufileloc = ufileloc.append(userId);
+                        ufileloc = ufileloc.append("/");
+                        ufileloc = ufileloc.append(userId);
+                        ufileloc = ufileloc.append(".txt");
+                        std::ofstream out(ufileloc);
+                        out << userId << "\n"
+                            << currentUser.getName() << "\n"
+                            << currentUser.getEmail() << "\n"
+                            << "\n"
+                            << currentUser.getDescription() << "\n"
+                            << "tags/\n"
+                            << currentUser.getTag(0) << "\n"
+                            << currentUser.getTag(1) << "\n"
+                            << currentUser.getTag(2) << "\n"
+                            << currentUser.getTag(3) << "\n"
+                            << currentUser.getTag(4) << "\n"
+                            << "/endtags\n"
+                            << "jobs/\n"
+                            << currentUser.getJob(0) << "\n"
+                            << currentUser.getJob(1) << "\n"
+                            << currentUser.getJob(2) << "\n"
+                            << "/endjobs\n"
+                            << currentUser.getLocation() << "\n";
+                        //end of ts
+
+                        break;
+                    }
+                    else if (i == 2) {
+                        res.status = 400;
+                        res.set_content(json{ {"error", "Job Not Stored in User class"} }.dump(), "application/json");
+                        return;
+                    }
+                }
+
+                fs::remove(fileloc);
 
                 res.status = 201;
                 res.set_content(json{ {"ok", true} }.dump(), "application/json");
