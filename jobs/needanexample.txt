@@ -1,0 +1,13 @@
+needanexample
+hiring
+Need an example
+Example Organization
+exampleorganization
+$example dollars
+Example location
+description test
+tags/
+work
+hello
+yes
+/endtags

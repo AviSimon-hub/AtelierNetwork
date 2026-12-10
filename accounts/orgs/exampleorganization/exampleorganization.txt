@@ -1,0 +1,26 @@
+exampleorganization
+Example Organization
+example@hotmail.com
+
+I am an example
+tags/
+
+
+
+
+
+/endtags
+jobs/
+needanexample
+
+
+/endjobs
+Example, exampleland
+media/
+
+
+
+
+
+
+/endmedia
