@@ -1,5 +1,5 @@
 /* Sections, in order (search for the "=====" lines to jump between them):
-   DATA      settings, sample data, accounts
+   DATA      settings, loaded profiles and jobs, accounts
    HELPERS   page state (ui), el(), tags, form helpers
    CREATORS  #/creators search, #/creators/:id profile
    JOBS      #/jobs list, #/jobs/:id pop-up
@@ -21,11 +21,8 @@
 // ##################      DATA       ##########################
 // #############################################################
 
-// data.js — settings, sample data, and accounts.
+// data.js — settings, loaded profiles and jobs, and accounts.
 // Loaded FIRST. Everything here is shared by every page.
-
-/* There are no "list everything" routes yet, so this sample data lives in the
- browser and resets when the page is refreshed. */
 
 // ===================== Settings =====================
 
@@ -49,8 +46,7 @@ const LISTING_TYPES = {
   "for-hire": { label: "For hire", badge: "badge-green" },
 };
 
-const MAX_MEDIA = 6;                       // images + audio tracks per portfolio work
-const MAX_SERVER_MEDIA = 6;                // the server keeps 6 files per profile, across the WHOLE portfolio
+const MAX_SERVER_MEDIA = 6;                // the server keeps 6 files per profile (images + MP3s)
 const MAX_IMAGE_MB = 5;                    // largest image file allowed
 const MAX_AUDIO_MB = 20;                   // largest audio file allowed
 // Only the file types 370Server accepts for media (.jpg .jpeg .png .mp3), so uploads
@@ -63,195 +59,20 @@ const MAX_PROFILE_TAGS = 5;
 const MIN_PASSWORD = 8;
 const AVATAR_COLORS = ["#7442b8", "#0a86c4", "#e8481c", "#4f7f00", "#8a5a44", "#6d597a"];
 
-// ===================== Demo audio =====================
-/* The sample musicians need something to play, so this builds short WAV tunes in the browser.
-Real tracks come from uploads. (Frequencies are notes in Hz; 0 = a rest.) */
-function makeDemoTrack(notes, noteSeconds = 0.32) {
-  const rate = 22050;
-  const perNote = Math.floor(rate * noteSeconds);
-  const samples = new Int16Array(perNote * notes.length);
-  notes.forEach((freq, n) => {
-    for (let i = 0; i < perNote; i++) {
-      const t = i / rate;
-      const fade = Math.min(1, i / 300) * Math.max(0, 1 - i / perNote); // soft attack, fade out
-      const wave = freq ? Math.sin(2 * Math.PI * freq * t) + 0.3 * Math.sin(4 * Math.PI * freq * t) : 0;
-      samples[n * perNote + i] = wave * fade * 9000;
-    }
-  });
-  // 44-byte WAV header + 16-bit mono samples
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const text = (offset, str) => [...str].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
-  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
-  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, "data"); view.setUint32(40, samples.length * 2, true);
-  new Int16Array(buffer, 44).set(samples);
-  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
-}
+// ===================== Profiles and jobs =====================
+/* Everything here comes from the server (370Server). These lists start empty and fill up
+as profiles and jobs are loaded: your own account when you log in, a profile when you open
+its page, a poster's profile when you open their job. The server has no "list everything"
+route yet, so search only covers what this page has loaded. */
 
-// ===================== Data =====================
+// Creators (account type "creator"). Each has a public page at #/creators/:id
+const creators = [];
 
-const creators = [
-  {
-    id: "maya-rivera", name: "Maya Rivera", color: "#7442b8",
-    location: "San Diego, CA", available: true,
-    tags: ["art", "traditional art", "digital art"],
-    about: "Illustrator and printmaker working mostly in ink and linocut. Open to editorial and book cover commissions.",
-    contactEmail: "maya@example.com",
-    works: [
-      {
-        id: "w1", title: "Harbor at Dusk", tag: "traditional art",
-        description: "Gouache study of the harbor at sunset.",
-        media: [
-          { id: "m1", alt: "Orange and purple sky over boats in a harbor", color: "#f4a261" },
-          { id: "m2", alt: "Close-up of brushwork on the water", color: "#e76f51" },
-        ],
-      },
-      {
-        id: "w2", title: "Fern Study", tag: "traditional art",
-        description: "Botanical ink drawing of a sword fern.",
-        media: [{ id: "m3", alt: "Detailed green ink drawing of a fern", color: "#2a9d8f" }],
-      },
-      {
-        id: "w3", title: "City at Night", tag: "digital art",
-        description: "Digital painting series of downtown San Diego.",
-        media: [
-          { id: "m4", alt: "Dark blue city skyline with glowing windows", color: "#264653" },
-          { id: "m5", alt: "Street corner lit by a neon sign", color: "#8ab17d" },
-          { id: "m6", alt: "Trolley crossing a rainy street", color: "#457b9d" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "jonah-park", name: "Jonah Park", color: "#0a86c4",
-    location: "San Diego, CA", available: true,
-    tags: ["musician", "producer", "sound engineer"],
-    about: "Guitarist and home-studio producer. Available for session work, mixing, and live sound.",
-    contactEmail: "jonah@example.com",
-    works: [
-      {
-        id: "w7", title: "Late Night Demos", tag: "producer",
-        description: "Two short sketches recorded at home. Demo tracks for this sample site.",
-        media: [
-          {
-            id: "m11", kind: "audio", alt: "Slow, gentle melody rising and falling",
-            src: makeDemoTrack([262, 330, 392, 523, 392, 330, 262, 0]),
-          },
-          {
-            id: "m12", kind: "audio", alt: "Bright, bouncy melody that climbs up the scale",
-            src: makeDemoTrack([392, 440, 494, 523, 587, 659, 698, 784], 0.22),
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: "priya-nair", name: "Priya Nair", color: "#e8481c",
-    location: "Oceanside, CA", available: true,
-    tags: ["game developer", "games", "digital art"],
-    about: "Indie game developer focused on pixel art and character design.",
-    contactEmail: "priya@example.com",
-    works: [
-      {
-        id: "w4", title: "Forest Spirits", tag: "game development",
-        description: "Character sheet for an indie game pitch.",
-        media: [{ id: "m7", alt: "Three glowing forest creatures in a lineup", color: "#8ab17d" }],
-      },
-    ],
-  },
-  {
-    id: "luis-ortega", name: "Luis Ortega", color: "#8a5a44",
-    location: "Los Angeles, CA", available: false,
-    tags: ["drummer", "musician", "music"],
-    about: "Touring drummer and percussion teacher. Booked through spring, open to summer dates.",
-    contactEmail: "luis@example.com",
-    works: [
-      {
-        id: "w5", title: "Live at the Casbah", tag: "music",
-        description: "Photos and clips from a sold-out hometown show.",
-        media: [
-          { id: "m8", alt: "Drummer on stage under red lights", color: "#9d0208" },
-          { id: "m9", alt: "Crowd with raised hands in front of the stage", color: "#e9c46a" },
-          {
-            id: "m13", kind: "audio", alt: "Short rhythmic riff with a low, punchy melody",
-            src: makeDemoTrack([110, 0, 110, 147, 0, 110, 165, 147], 0.18),
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: "hana-sato", name: "Hana Sato", color: "#4f7f00",
-    location: "Remote", available: true,
-    tags: ["writing"],
-    about: "Writer and editor for zines, art books, and exhibition catalogs.",
-    contactEmail: "hana@example.com",
-    works: [],
-  },
-  {
-    id: "dev-okafor", name: "Dev Okafor", color: "#6d597a",
-    location: "San Marcos, CA", available: true,
-    tags: ["game development", "games", "art"],
-    about: "Game artist making environments and UI for small studios.",
-    contactEmail: "dev@example.com",
-    works: [
-      {
-        id: "w6", title: "Desert Level Concepts", tag: "game development",
-        description: "Environment concepts for a 2D platformer.",
-        media: [{ id: "m10", alt: "Orange sand dunes with floating stone platforms", color: "#f28482" }],
-      },
-    ],
-  },
-];
-
-let jobs = [
-  {
-    id: "j1", listingType: "hiring", title: "Graphics Programmer",
-    postedBy: "priya-nair", postedByName: "Priya Nair", location: "Remote", pay: "Exposure",
-    description: "Use a custom graphics engine to program sprites and animations for a video game.",
-    tags: ["game development", "game developer"], contactEmail: "priya@example.com", postedOn: "2026-11-12",
-  },
-  {
-    id: "j2", listingType: "for-hire", title: "Digital Artist",
-    postedBy: "dev-okafor", postedByName: "Dev Okafor", location: "San Marcos, CA", pay: "$20/hour",
-    description: "Digital artist for profile images and landscapes.",
-    tags: ["digital art", "art"], contactEmail: "dev@example.com", postedOn: "2026-11-12",
-  },
-  {
-    id: "j3", listingType: "for-hire", title: "Muralist accepting public art commissions",
-    postedBy: "maya-rivera", postedByName: "Maya Rivera", location: "San Diego, CA", pay: "Project rates",
-    description: "Available for site-specific murals, community art projects, and large-scale painted installations.",
-    tags: ["art", "traditional art"], contactEmail: "maya@example.com", postedOn: "2026-11-11",
-  },
-  {
-    id: "j4", listingType: "hiring", title: "Live Sound Engineer",
-    postedBy: "northside-venue", postedByName: "Northside Venue", location: "Los Angeles, CA", pay: "$28/hour",
-    description: "Run sound for weekend shows at a 300-person venue.",
-    tags: ["sound engineer", "music"], contactEmail: "hiring@northside.example", postedOn: "2026-11-09",
-  },
-  {
-    id: "j5", listingType: "hiring", title: "Session Drummer",
-    postedBy: "jonah-park", postedByName: "Jonah Park", location: "New York, NY", pay: "$150/session",
-    description: "Looking for a drummer for three recording sessions in January.",
-    tags: ["drummer", "music"], contactEmail: "jonah@example.com", postedOn: "2026-11-05",
-  },
-  {
-    id: "j6", listingType: "for-hire", title: "Exhibition copy and catalog editing",
-    postedBy: "hana-sato", postedByName: "Hana Sato", location: "Remote", pay: "$40/hour",
-    description: "Editing for artist statements, wall text, and exhibition catalogs.",
-    tags: ["writing"], contactEmail: "hana@example.com", postedOn: "2026-11-02",
-  },
-];
+// Job listings. Each opens at #/jobs/:id
+let jobs = [];
 
 // Organizations (account type "organization"). Each has a public page at #/organizations/:id
-const organizations = [
-  {
-    id: "northside-venue", name: "Northside Venue", color: "#0a86c4", location: "Los Angeles, CA",
-    about: "300-person music venue booking local and touring acts.", contactEmail: "hiring@northside.example",
-  },
-];
+const organizations = [];
 
 // ===================== Accounts (server) =====================
 /* Logging in, creating accounts, logging out and saving your profile go through the server:
@@ -262,10 +83,7 @@ const organizations = [
    "type" is "creators" or "orgs". The server hashes passwords; the browser never stores them.
 
    Your username (id) is your public name in lowercase letters and numbers only, the same
-   rule the server uses: "John Test" -> "johntest".
-
-   The sample creators and organizations below can be browsed but not logged into,
-   because they only exist in this file, not on the server. */
+   rule the server uses: "John Test" -> "johntest". */
 
 let currentUserId = null;      // username of whoever is logged in (null = logged out)
 let currentAccountInfo = null; // { type: "creator" | "organization", profileId, email }
@@ -319,50 +137,28 @@ async function postWithFreshSession(path, body) {
 }
 
 // ===================== Portfolio files on the server =====================
-// The server keeps up to 6 files per profile (images and MP3s) and nothing else about them.
-// Titles, tags, descriptions and alt text stay in this browser only, so:
-//   - files this browser already knows keep their title and description
-//   - files it doesn't know (after a refresh, or on another computer) each become a
-//     work called "Image 1", "Track 1"... with a note that no description was saved
-function mergeServerMedia(profile) {
-  if (!Array.isArray(profile.works) || !Array.isArray(profile.serverMedia)) return;
-  const onServer = new Map(profile.serverMedia.map((m) => [m.file, m]));
-
-  // Update or drop files this browser knows about
-  profile.works = profile.works.filter((work) => {
-    const hadServerFiles = work.media.some((m) => m.file);
-    work.media = work.media.filter((m) => !m.file || onServer.has(m.file));
-    work.media.forEach((m) => {
-      if (m.file) Object.assign(m, { slot: onServer.get(m.file).slot, src: onServer.get(m.file).src });
-    });
-    return !(hadServerFiles && work.media.length === 0); // all its files are gone
-  });
-
-  // Files no work holds yet: one work each
-  const known = new Set(profile.works.flatMap((w) => w.media.map((m) => m.file).filter(Boolean)));
+// The server keeps up to 6 files per profile (JPG/PNG images and MP3s) and nothing else
+// about them: no titles or descriptions. The first image is also the profile picture
+// (an organization's logo). So the media list comes straight from the server.
+function applyServerMedia(profile) {
+  if (!Array.isArray(profile.serverMedia)) return; // the server didn't send a media list
   let images = 0;
   let tracks = 0;
-  profile.serverMedia.forEach((m) => {
-    if (known.has(m.file)) return;
-    const audio = m.kind === "audio";
-    const title = audio ? `Track ${++tracks}` : `Image ${++images}`;
-    profile.works.push({
-      id: `srv-${m.file}`,
-      title,
-      tag: "",
-      description: "",
-      media: [{
-        id: newMediaId(), kind: m.kind, src: m.src, slot: m.slot, file: m.file,
-        alt: `${title} from ${profile.name || "this creator"}'s portfolio. No description was saved.`,
-      }],
+  const owner = profile.name || "this profile";
+  profile.media = [...profile.serverMedia]
+    .sort((a, b) => a.slot - b.slot) // slot order = the order the server lists them
+    .map((m) => {
+      const audio = m.kind === "audio";
+      const label = audio ? `Track ${++tracks}` : `Image ${++images}`;
+      return { id: `srv-${m.file}`, kind: m.kind, src: m.src, slot: m.slot, file: m.file, label,
+        alt: `${label} from ${owner}'s portfolio` };
     });
-  });
 }
 
 // Uploads new files and/or removes files (by slot) in one request.
 // The server's updateprofile route rewrites the whole profile, so the current name,
 // description, location and tags are sent along unchanged.
-// Returns { problem } on failure, or { added } = the new files' { slot, file, src } in upload order.
+// Returns "" on success (and refreshes profile.media), or a message.
 async function saveMediaToServer(profile, { upload = [], removeSlots = [] }) {
   const tags = [...(profile.tags || []).slice(0, MAX_PROFILE_TAGS)];
   while (tags.length < MAX_PROFILE_TAGS) tags.push("");
@@ -375,19 +171,16 @@ async function saveMediaToServer(profile, { upload = [], removeSlots = [] }) {
   removeSlots.forEach((slot) => body.append(`deleteMedia${slot}`, "1"));
   upload.forEach((file) => body.append("media", file, file.name));
 
-  const before = new Set((profile.serverMedia || []).map((m) => m.file));
   const { ok, status, data } = await postForm("/api/updateprofile", body);
   if (!ok) {
-    if (/not logged in/i.test(data.error || "")) return { problem: "not-logged-in" };
-    return { problem: data.error || `The server couldn't save your files (error ${status}).` };
+    if (/not logged in/i.test(data.error || "")) return "not-logged-in";
+    return data.error || `The server couldn't save your files (error ${status}).`;
   }
-
-  // Ask the server what it now has. It puts uploads in the lowest free slots, in order,
-  // so the new files sorted by slot line up with the files we sent.
-  const fresh = await fetchPublicProfile("creators", profile.id);
+  // Ask the server what it has now
+  const fresh = await fetchPublicProfile(serverTypeFor(currentAccount().type), profile.id);
   profile.serverMedia = fresh.serverMedia;
-  const added = fresh.serverMedia.filter((m) => !before.has(m.file)).sort((a, b) => a.slot - b.slot);
-  return { added };
+  applyServerMedia(profile);
+  return "";
 }
 
 // Puts a profile from the server into the creators or organizations list
@@ -395,12 +188,11 @@ function storeProfile(type, id, fromServer) {
   const list = type === "creator" ? creators : organizations;
   let profile = list.find((p) => p.id === id);
   if (!profile) {
-    profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", photo: null };
-    if (type === "creator") Object.assign(profile, { available: true, works: [] });
+    profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", media: [] };
     list.push(profile);
   }
   Object.assign(profile, fromServer);
-  mergeServerMedia(profile);
+  applyServerMedia(profile);
   profileLoads[`${type === "creator" ? "creators" : "organizations"}/${id}`] = "done";
   return profile;
 }
@@ -465,9 +257,8 @@ async function logOut() {
   ui.jobDraft = null;
   ui.jobErrors = {};
   ui.confirmDeleteJobId = null;
-  ui.editingWorkId = null;
-  ui.workDraft = null;
-  ui.workErrors = {};
+  ui.confirmRemoveSlot = null;
+  ui.mediaError = "";
   ui.notice = "";
 }
 
@@ -548,10 +339,9 @@ const ui = {
   creatorQuery: "",
   creatorTag: "All",
   tagFilterText: "",
-  // Creator profile
-  openWorkId: null,
-  editingWorkId: null,
-  confirmDeleteWorkId: null,
+  // Portfolio (My Account)
+  confirmRemoveSlot: null, // slot of the file waiting for "Yes, remove"
+  mediaError: "",
   // Jobs
   jobQuery: "",
   jobTag: "All",
@@ -564,8 +354,6 @@ const ui = {
   notice: "",           // one-time success message shown on the next page drawn
   profileErrors: {},
   profileDraft: null,   // unsaved Edit Profile values after a failed save
-  workDraft: null,
-  workErrors: {},
   passwordErrors: {},
   editingJobId: null,   // null = posting a new job
   jobDraft: null,       // form values kept between renders
@@ -635,21 +423,23 @@ function filterButton(label, selected, onClick, count) {
   );
 }
 
-/* Profile photo if the creator uploaded one, otherwise a colored square with initials.
+/* The profile picture is the first image in the media list (Trey's server rule).
+No image yet: a colored square with their initials.
 alt="" because the person's name is always written right next to it. */
+const photoOf = (profile) => (profile.media || []).find((m) => !isAudio(m) && m.src);
+
 function avatarBox(creator, className) {
-  if (creator.photo) {
+  const photo = photoOf(creator);
+  if (photo) {
     return el("div", { className },
-      el("img", { src: creator.photo, alt: "", className: "avatar-img" })
+      el("img", { src: photo.src, alt: "", className: "avatar-img" })
     );
   }
   return el("div", { className, style: { background: creator.color }, "aria-hidden": "true" }, initials(creator.name));
 }
 
 /* ----- Image and audio uploads -----
-Portfolio files are sent to the server when a work is saved (see saveMediaToServer).
-The profile photo still stays only in this browser tab (the server has nowhere to keep it).
-URL.createObjectURL gives the <img> a temporary address for the chosen file.
+Files are sent to the server as soon as they're chosen (see saveMediaToServer).
 Works out whether a file is an image or audio (by type, or by extension when the browser
 doesn't report a type), and checks its size. Returns { kind, error }. */
 function checkMediaFile(file, allowAudio = true) {
@@ -674,19 +464,14 @@ function checkMediaFile(file, allowAudio = true) {
 }
 
 const isAudio = (m) => m.kind === "audio";
-const imagesOf = (work) => work.media.filter((m) => !isAudio(m));
-const tracksOf = (work) => work.media.filter(isAudio);
+const imagesOf = (media) => media.filter((m) => !isAudio(m));
+const tracksOf = (media) => media.filter(isAudio);
 
 // "3 images · 2 tracks"
 function mediaSummary(media) {
   const images = media.filter((m) => !isAudio(m)).length;
   const tracks = media.filter(isAudio).length;
   return [images && plural(images, "image"), tracks && plural(tracks, "track")].filter(Boolean).join(" · ") || "no files";
-}
-
-// A work's cover is its first image; audio-only works get a music tile
-function coverFor(work) {
-  return imagesOf(work)[0] || { kind: "audio", alt: `${work.title}: ${mediaSummary(work.media)}` };
 }
 
 const newMediaId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -698,7 +483,7 @@ function mediaThumb(media, className) {
       el("span", { className: "audio-bars", "aria-hidden": "true" }, el("i"), el("i"), el("i"), el("i"), el("i"))
     );
   }
-  // Real uploads will have a src URL; sample data uses a color block.
+  // Uploads have a src URL; without one, show a plain color block.
   if (media.src) return el("img", { className: `media ${className}`, src: media.src, alt: media.alt });
   return el("div", {
     className: `media ${className}`,
@@ -804,12 +589,11 @@ function normalizeTag(raw) {
 }
 
 // Every distinct tag currently used, A–Z.
-//   which: "creators" (profile tags), "jobs" (job tags), or "all" (also portfolio work tags)
+//   which: "creators" (profile tags), "jobs" (job tags), or "all" (both)
 function tagsInUse(which = "all") {
   const found = new Set();
   if (which !== "jobs") creators.forEach((c) => c.tags.forEach((t) => found.add(t)));
   if (which !== "creators") jobs.forEach((j) => j.tags.forEach((t) => found.add(t)));
-  if (which === "all") creators.forEach((c) => c.works.forEach((w) => w.tag && found.add(w.tag)));
   return [...found].sort((a, b) => a.localeCompare(b));
 }
 
@@ -1028,8 +812,7 @@ function renderCreatorCard(creator) {
         el("div", { className: "creator-card-text" },
           el("h2", { className: "creator-card-name" }, creator.name),
           el("p", { className: "creator-roles" }, creator.tags.join(" · ")),
-          el("p", { className: "creator-location" }, creator.location),
-          creator.available && el("span", { className: "badge badge-green" }, "Available")
+          el("p", { className: "creator-location" }, creator.location)
         )
       )
     )
@@ -1103,13 +886,12 @@ function loadProfileFromServer(kind, id) {
       let profile = list.find((p) => p.id === id);
       if (!profile) {
         // New to this browser: start with the extras the server doesn't send yet
-        profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "" };
-        if (kind === "creators") Object.assign(profile, { available: false, works: [] });
+        profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", media: [] };
         list.push(profile);
       }
       if (kind !== "creators") delete fromServer.tags; // organization pages don't show tags
       Object.assign(profile, fromServer);
-      mergeServerMedia(profile);
+      applyServerMedia(profile);
       profileLoads[key] = "done";
       // Their listings show on their profile page, so fetch those too
       loadJobsFromServer(profile.jobIds).then((added) => {
@@ -1150,7 +932,6 @@ function renderCreatorPage(creatorId) {
   }
 
   const isOwner = creator.id === currentUserId;
-  const openWork = creator.works.find((w) => w.id === ui.openWorkId);
 
   return el("div", {},
     breadcrumb({ label: "creators", href: "#/creators" }, { label: creator.name }),
@@ -1160,8 +941,7 @@ function renderCreatorPage(creatorId) {
         el("div", {},
           el("p", { className: "profile-kicker" }, "Creator profile"),
           el("div", { className: "profile-name-row" },
-            el("h1", { id: "profile-name" }, creator.name),
-            creator.available && el("span", { className: "badge badge-green" }, "Available for work")
+            el("h1", { id: "profile-name" }, creator.name)
           ),
           el("p", { className: "profile-location" }, creator.location),
           isOwner && el("p", {}, el("a", { href: "#/account/profile" }, "Edit your profile"))
@@ -1187,11 +967,8 @@ function renderCreatorPage(creatorId) {
 
       el("section", { className: "profile-section" },
         el("h2", {}, "portfolio"),
-        isOwner && el("p", {}, el("a", { href: "#/account/portfolio" }, "Add or edit portfolio work")),
-        creator.works.length === 0
-          ? el("p", { className: "work-meta" }, "No portfolio media added yet.")
-          : el("ul", { className: "portfolio-grid" }, creator.works.map((w) => renderWorkCard(w))),
-        openWork && renderWorkDetail(openWork)
+        isOwner && el("p", {}, el("a", { href: "#/account/portfolio" }, "Add or remove portfolio files")),
+        renderPortfolioMedia(creator)
       ),
 
       profileListingsSection(creator.id)
@@ -1199,45 +976,16 @@ function renderCreatorPage(creatorId) {
   );
 }
 
-function renderWorkCard(work) {
-  return el("li", { className: "work-card" },
-    el("button", {
-      id: `work-open-${work.id}`,
-      className: "work-open",
-      "aria-label": `Open ${work.title} (${mediaSummary(work.media)})`,
-      onClick: () => {
-        ui.openWorkId = work.id;
-        render();
-        document.getElementById("work-detail-title").focus();
-      },
-    }, mediaThumb(coverFor(work), "work-cover")),
-    el("div", { className: "work-body" },
-      el("h3", {}, work.title),
-      el("p", { className: "work-meta" }, `${work.tag} · ${mediaSummary(work.media)}`)
-    )
-  );
-}
-
-// All of a work's images, shown whole (not cropped) so artwork isn't cut off.
-// Clicking an image opens it full size.
-function renderWorkDetail(work) {
-  return el("section", { className: "work-detail", "aria-labelledby": "work-detail-title" },
-    el("div", { className: "work-detail-head" },
-      el("h3", { id: "work-detail-title", tabindex: "-1" }, work.title),
-      el("button", {
-        className: "btn btn-small btn-outline",
-        onClick: () => {
-          const id = work.id;
-          ui.openWorkId = null;
-          render();
-          document.getElementById(`work-open-${id}`).focus();
-        },
-      }, "Close")
-    ),
-    el("p", { className: "work-meta" }, work.tag),
-    work.description && el("p", {}, work.description),
-    tracksOf(work).length > 0 && el("ol", { className: "track-list", "aria-label": "Audio tracks" },
-      tracksOf(work).map((m, i) =>
+// A creator's portfolio: audio tracks with players, then images (shown whole, not cropped,
+// so artwork isn't cut off). Clicking an image opens it full size.
+function renderPortfolioMedia(creator) {
+  const media = creator.media || [];
+  if (media.length === 0) return el("p", { className: "work-meta" }, "No portfolio media added yet.");
+  const tracks = tracksOf(media);
+  const images = imagesOf(media);
+  return el("div", { className: "work-detail" },
+    tracks.length > 0 && el("ol", { className: "track-list", "aria-label": "Audio tracks" },
+      tracks.map((m, i) =>
         el("li", { className: "track" },
           el("span", { className: "track-num", "aria-hidden": "true" }, i + 1),
           el("div", { className: "track-body" },
@@ -1247,14 +995,15 @@ function renderWorkDetail(work) {
         )
       )
     ),
-    imagesOf(work).length > 0 && el("ul", { className: "media-grid" },
-      imagesOf(work).map((m, i, images) =>
+    images.length > 0 && el("ul", { className: "media-grid" },
+      images.map((m, i) =>
         el("li", {},
           el("button", {
             type: "button",
+            id: `media-open-${i}`,
             className: "media-open",
             "aria-label": `View image ${i + 1} of ${images.length} full size: ${m.alt}`,
-            onClick: () => openImageViewer(work, i),
+            onClick: () => openImageViewer(`${creator.name}'s portfolio`, images, i),
           }, mediaThumb(m, "media-large"))
         )
       )
@@ -1263,8 +1012,7 @@ function renderWorkDetail(work) {
 }
 
 // Full-size image viewer with previous / next. Esc or Close shuts it.
-function openImageViewer(work, startIndex) {
-  const images = imagesOf(work);
+function openImageViewer(title, images, startIndex) {
   let index = startIndex;
   const frame = el("div", { className: "viewer-frame" });
   const caption = el("p", { className: "viewer-caption", "aria-live": "polite" });
@@ -1282,9 +1030,9 @@ function openImageViewer(work, startIndex) {
     caption.textContent = `${index + 1} of ${images.length}: ${m.alt}`;
   }
 
-  const dialog = el("dialog", { className: "viewer", "aria-label": `${work.title} images` },
+  const dialog = el("dialog", { className: "viewer", "aria-label": `${title} images` },
     el("div", { className: "viewer-bar" },
-      el("h2", { className: "viewer-title" }, work.title),
+      el("h2", { className: "viewer-title" }, title),
       el("button", { type: "button", className: "job-dialog-close", "aria-label": "Close", onClick: () => dialog.close() }, "×")
     ),
     frame,
@@ -1597,20 +1345,21 @@ function openJobDialog(jobId) {
 
 // account.js — My Account.
 //   #/account             login / create account (or Edit Profile when logged in)
-//   #/account/profile     edit profile + profile photo
-//   #/account/portfolio   add/edit portfolio work (images + audio)   [creators only]
+//   #/account/profile     edit profile (name, location, about, tags)
+//   #/account/portfolio   upload/remove up to 6 images + MP3s (organizations: "Logo", one image)
 //   #/account/jobs        post, edit, remove job listings
 //   #/account/settings    account info + change password
 
 // ===================== My Account =====================
 //   #/account             login / create account (or Edit Profile when logged in)
 //   #/account/profile     edit profile
+//   #/account/portfolio   portfolio files (organizations: logo)
 //   #/account/jobs        manage jobs (post, edit, remove listings)
 //   #/account/settings    account info + change password
 
 const ACCOUNT_TABS = [
   { id: "profile", label: "Edit Profile", color: "var(--blue)" },
-  { id: "portfolio", label: "Portfolio", color: "#f4b400", creatorOnly: true },
+  { id: "portfolio", label: "Portfolio", orgLabel: "Logo", color: "#f4b400" },
   { id: "jobs", label: "Manage Jobs", color: "#7ab800" },
   { id: "settings", label: "Settings", color: "var(--purple)" },
 ];
@@ -1622,7 +1371,9 @@ function renderAccountPage(sub) {
     return el("div", { className: "placeholder" }, el("p", { role: "status" }, "Loading your account…"));
   }
 
-  const tabs = ACCOUNT_TABS.filter((t) => !t.creatorOnly || account.type === "creator");
+  const tabs = ACCOUNT_TABS.map((t) =>
+    account.type !== "creator" && t.orgLabel ? { ...t, label: t.orgLabel } : t
+  );
   const tab = tabs.find((t) => t.id === sub) ? sub : "profile";
   const profile = findProfile(account.profileId);
 
@@ -1911,7 +1662,7 @@ function renderEditProfile(account, profile) {
         location: data.get("location").trim(),
         about: data.get("about").trim(),
       };
-      const extra = isCreator ? { tags: data.getAll("tags"), available: data.get("available") === "yes" } : {};
+      const extra = isCreator ? { tags: data.getAll("tags") } : {};
 
       const found = {};
       if (!values.name) found.name = "Enter the name people will see.";
@@ -1968,11 +1719,6 @@ function renderEditProfile(account, profile) {
     ),
     formField({ label: "About", id: "profile-about", name: "about", value: shown.about, multiline: true, rows: "5" }),
 
-    isCreator && el("label", { className: "check-row" },
-      el("input", { type: "checkbox", name: "available", value: "yes", checked: shown.available }),
-      "Available for work (saved in this browser only for now)"
-    ),
-
     isCreator && tagInput({
       id: "profile-tags",
       label: "Skills and tags",
@@ -1992,66 +1738,26 @@ function renderEditProfile(account, profile) {
         : "These details appear on your profile and job listings. Name and about are saved to the server."
     ),
     noticeBanner(),
-    renderPhotoUploader(profile, isCreator ? "Profile photo" : "Logo or photo"),
+    renderPhotoNote(profile, isCreator),
     form
   );
 }
 
 
 // ----- Profile photo -----
-// Updates the preview in place (no full redraw) so unsaved text in the form below isn't lost.
-function renderPhotoUploader(profile, heading = "Profile photo") {
-  const preview = el("div", { className: "photo-preview" });
-  const status = el("p", { className: "hint", role: "status" });
-  const error = el("p", { id: "photo-error", className: "error", role: "alert" });
-  const removeBtn = el("button", {
-    type: "button",
-    className: "btn btn-small btn-danger",
-    onClick: () => {
-      profile.photo = null;
-      update("Photo removed.");
-      fileInput.focus();
-    },
-  }, "Remove photo");
-
-  const fileInput = el("input", {
-    id: "photo-file",
-    type: "file",
-    accept: IMAGE_TYPES.join(","),
-    className: "file-input",
-    "aria-describedby": "photo-hint photo-error",
-    onChange: (e) => {
-      const file = e.target.files[0];
-      e.target.value = ""; // lets the same file be chosen again later
-      if (!file) return;
-      const problem = checkMediaFile(file, false).error || "";
-      error.textContent = problem;
-      if (problem) return;
-      profile.photo = URL.createObjectURL(file);
-      update("Photo updated. It now shows on your public profile.");
-    },
-  });
-
-  function update(message) {
-    preview.replaceChildren(avatarBox(profile, "photo-preview-box"));
-    removeBtn.hidden = !profile.photo;
-    status.textContent = message || "";
-    error.textContent = "";
-  }
-  update("");
-
+// There's no separate photo upload: the server uses the first image in your media.
+function renderPhotoNote(profile, isCreator) {
   return el("section", { className: "photo-uploader", "aria-labelledby": "photo-heading" },
-    el("h3", { id: "photo-heading", className: "caps-label" }, heading),
+    el("h3", { id: "photo-heading", className: "caps-label" }, isCreator ? "Profile picture" : "Logo"),
     el("div", { className: "photo-row" },
-      preview,
+      el("div", { className: "photo-preview" }, avatarBox(profile, "photo-preview-box")),
       el("div", { className: "photo-controls" },
-        el("label", { for: "photo-file", className: "btn btn-outline file-label" },
-          "Choose photo", fileInput
+        el("p", { className: "hint" },
+          isCreator
+            ? "Your profile picture is the first image in your portfolio. "
+            : "Your logo is the image on the Logo tab. "
         ),
-        removeBtn,
-        el("p", { id: "photo-hint", className: "hint" }, `JPG or PNG, up to ${MAX_IMAGE_MB} MB. A square photo looks best. Saved in this browser only for now.`),
-        status,
-        error
+        el("a", { href: "#/account/portfolio" }, isCreator ? "Change it on the Portfolio tab" : "Change it on the Logo tab")
       )
     )
   );
@@ -2065,369 +1771,146 @@ async function serverLoggedOut() {
   render();
 }
 
-// ----- Portfolio -----
-
-function emptyWorkDraft() {
-  return { title: "", tag: "", description: "", media: [] };
-}
-
-// Copies what's typed in the work form into ui.workDraft so a redraw doesn't lose it
-function syncWorkDraft() {
-  const form = document.getElementById("work-form");
-  if (!form) return;
-  const data = new FormData(form);
-  ui.workDraft.title = data.get("title");
-  ui.workDraft.tag = data.get("tag");
-  ui.workDraft.description = data.get("description");
-  ui.workDraft.media.forEach((m) => {
-    const altInput = document.getElementById(`alt-${m.id}`);
-    if (altInput) m.alt = altInput.value;
-  });
-}
-
-// After an image is added, moved or removed: keep only the errors that still apply
-function refreshWorkErrors() {
-  const stillWrong = validateWork(ui.workDraft);
-  const kept = {};
-  for (const key of Object.keys(ui.workErrors)) {
-    if (key !== "upload" && stillWrong[key]) kept[key] = stillWrong[key];
-  }
-  ui.workErrors = kept;
-}
-
-function validateWork(draft) {
-  const errors = {};
-  if (!draft.title.trim()) errors.title = "Give this work a title.";
-  const { tag, error: tagProblem } = normalizeTag(draft.tag || "");
-  if (!tag) errors.tag = tagProblem || "Add a tag, like “painting” or “demo”.";
-  if (draft.media.length === 0) errors.media = "Add at least one image or audio track.";
-  draft.media.forEach((m) => {
-    if (!m.alt.trim()) {
-      errors[`alt-${m.id}`] = isAudio(m)
-        ? "Describe this track for people who can't hear it."
-        : "Describe this image for people who can't see it.";
-    }
-  });
-  return errors;
-}
-
+// ----- Portfolio (creators) / Logo (organizations) -----
+// Files upload as soon as they're chosen. Creators: up to 6 images and MP3s.
+// Organizations: one image, their logo (choosing a new one replaces it).
 function renderManagePortfolio(profile) {
-  if (!ui.workDraft) ui.workDraft = emptyWorkDraft();
-  const draft = ui.workDraft;
-  const errors = ui.workErrors;
-  const isEditing = Boolean(ui.editingWorkId);
-  // Files the rest of the portfolio already uses (the server's 6 are shared by every work)
-  const usedElsewhere = profile.works
-    .filter((w) => w.id !== ui.editingWorkId)
-    .reduce((n, w) => n + w.media.length, 0);
-  const roomLeft = Math.max(0, Math.min(MAX_MEDIA, MAX_SERVER_MEDIA - usedElsewhere) - draft.media.length);
+  const isCreator = currentAccount().type === "creator";
+  const media = profile.media || [];
+  const max = isCreator ? MAX_SERVER_MEDIA : 1;
+  const roomLeft = isCreator ? max - media.length : 1; // an organization can always replace its logo
+  const status = el("p", { className: "hint", role: "status" });
 
-  function resetWorkForm() {
-    ui.editingWorkId = null;
-    ui.workDraft = emptyWorkDraft();
-    ui.workErrors = {};
+  async function save(changes, doneMessage) {
+    ui.mediaError = "";
+    let problem;
+    try {
+      problem = await saveMediaToServer(profile, changes);
+    } catch (err) {
+      problem = err.message;
+    }
+    if (problem === "not-logged-in") { await serverLoggedOut(); return; }
+    ui.confirmRemoveSlot = null;
+    if (problem) ui.mediaError = problem;
+    else ui.notice = doneMessage;
+    render();
+    const target = problem ? document.querySelector(".media-manager .error-banner") : document.getElementById("panel-title");
+    if (target) target.focus();
   }
-
-  // ----- Files in the draft (images and audio) -----
-  const coverIndex = draft.media.findIndex((m) => !isAudio(m));
-  const mediaRows = draft.media.map((m, i) => {
-    const altError = errors[`alt-${m.id}`];
-    const audio = isAudio(m);
-    // Number images and tracks separately: "Image 2", "Track 1"
-    const number = draft.media.slice(0, i + 1).filter((x) => isAudio(x) === audio).length;
-    const name = audio ? `Track ${number}` : `Image ${number}`;
-
-    return el("li", { className: "upload-row" },
-      mediaThumb(m, "upload-thumb"),
-      el("div", { className: "field upload-alt" },
-        el("label", { for: `alt-${m.id}`, className: "caps-label" },
-          audio ? `${name} description` : `${name} description (alt text)`
-        ),
-        el("input", {
-          id: `alt-${m.id}`,
-          value: m.alt,
-          placeholder: audio
-            ? "e.g. Acoustic guitar instrumental, slow and warm"
-            : "e.g. Ink drawing of a fern on cream paper",
-          "aria-invalid": altError ? "true" : "false",
-          "aria-describedby": altError ? `alt-${m.id}-error` : undefined,
-        }),
-        altError && el("p", { id: `alt-${m.id}-error`, className: "error" }, altError),
-        audio && el("audio", { controls: true, preload: "metadata", src: m.src, className: "upload-audio", "aria-label": `Preview ${name}` })
-      ),
-      el("div", { className: "upload-actions" },
-        !audio && i !== coverIndex && el("button", {
-          type: "button",
-          className: "btn btn-small btn-outline",
-          "aria-label": `Make ${name.toLowerCase()} the cover`,
-          onClick: () => {
-            syncWorkDraft();
-            draft.media.splice(i, 1);
-            draft.media.splice(coverIndex, 0, m); // goes ahead of the other images
-            refreshWorkErrors();
-            render();
-            document.getElementById(`alt-${m.id}`).focus();
-          },
-        }, "Make cover"),
-        !audio && i === coverIndex && el("span", { className: "cover-tag" }, "Cover"),
-        el("button", {
-          type: "button",
-          className: "btn btn-small btn-danger",
-          "aria-label": `Remove ${name.toLowerCase()}`,
-          onClick: () => {
-            syncWorkDraft();
-            draft.media.splice(i, 1);
-            refreshWorkErrors();
-            render();
-            const fileInput = document.getElementById("work-files");
-            (fileInput || document.getElementById("work-title")).focus();
-          },
-        }, "Remove")
-      )
-    );
-  });
 
   const fileInput = el("input", {
-    id: "work-files",
+    id: "media-files",
     type: "file",
-    accept: [...IMAGE_TYPES, ...AUDIO_TYPES, ...AUDIO_EXTENSIONS.map((x) => "." + x)].join(","),
-    multiple: true,
+    accept: isCreator
+      ? [...IMAGE_TYPES, ...AUDIO_TYPES, ...AUDIO_EXTENSIONS.map((x) => "." + x)].join(",")
+      : IMAGE_TYPES.join(","),
+    multiple: isCreator,
     className: "file-input",
-    "aria-describedby": "work-files-hint" + (errors.media ? " work-media-error" : ""),
+    "aria-describedby": "media-files-hint",
     onChange: (e) => {
-      syncWorkDraft();
       const files = [...e.target.files];
       e.target.value = "";
       const problems = [];
-      const added = [];
-      let room = roomLeft;
+      const upload = [];
       for (const file of files) {
-        if (room <= 0) {
-          problems.push(
-            `Your portfolio can hold ${MAX_SERVER_MEDIA} files in total (and ${MAX_MEDIA} per work), so some weren't added.`
-          );
+        if (upload.length >= roomLeft) {
+          problems.push(`Your portfolio can hold ${max} files, so some weren't added.`);
           break;
         }
-        const { kind, error } = checkMediaFile(file);
-        if (error) { problems.push(error); continue; }
-        room--;
-        // upload = the chosen file, sent to the server when the work is saved
-        const media = { id: newMediaId(), kind, src: URL.createObjectURL(file), alt: "", upload: file };
-        draft.media.push(media);
-        added.push(media);
+        const { error } = checkMediaFile(file, isCreator);
+        if (error) problems.push(error);
+        else upload.push(file);
       }
-      refreshWorkErrors();
-      if (problems.length) ui.workErrors.upload = problems.join(" ");
-      render();
-      // Jump to the first new image's description so it gets filled in
-      const target = added.length ? document.getElementById(`alt-${added[0].id}`) : document.getElementById("work-files");
-      if (target) target.focus();
+      if (upload.length === 0) {
+        ui.mediaError = problems.join(" ");
+        render();
+        document.querySelector(".media-manager .error-banner").focus();
+        return;
+      }
+      status.textContent = `Uploading ${plural(upload.length, "file")}…`;
+      fileInput.disabled = true;
+      // An organization's new logo replaces the old one
+      const removeSlots = isCreator ? [] : imagesOf(media).map((m) => m.slot);
+      const done = isCreator ? `${plural(upload.length, "file")} added to your portfolio.` : "Your logo was updated.";
+      save({ upload, removeSlots }, problems.length ? `${done} ${problems.join(" ")}` : done);
     },
   });
 
-  const form = el("form", {
-    id: "work-form",
-    className: "job-form-box",
-    noValidate: true,
-    "aria-labelledby": "work-form-title",
-    onSubmit: async (e) => {
-      e.preventDefault();
-      syncWorkDraft();
-      draft.title = draft.title.trim();
-      draft.description = draft.description.trim();
-      ui.workErrors = validateWork(draft);
-
-      if (Object.keys(ui.workErrors).length > 0) {
-        render();
-        const first = Object.keys(ui.workErrors)[0];
-        const target = first === "media" ? document.getElementById("work-files")
-          : document.getElementById(first === "title" ? "work-title" : first);
-        if (target) target.focus();
-        return;
-      }
-
-      // Send new files to the server, and remove files taken out of this work
-      const oldWork = isEditing ? profile.works.find((w) => w.id === ui.editingWorkId) : null;
-      const keptFiles = new Set(draft.media.map((m) => m.file).filter(Boolean));
-      const removeSlots = oldWork
-        ? oldWork.media.filter((m) => m.file && !keptFiles.has(m.file)).map((m) => m.slot)
-        : [];
-      const newMedia = draft.media.filter((m) => m.upload);
-      if (newMedia.length || removeSlots.length) {
-        setBusy(form, true, "Saving…");
-        let result;
-        try {
-          result = await saveMediaToServer(profile, { upload: newMedia.map((m) => m.upload), removeSlots });
-        } catch (err) {
-          result = { problem: err.message };
-        }
-        setBusy(form, false);
-        if (result.problem === "not-logged-in") { await serverLoggedOut(); return; }
-        if (result.problem) {
-          ui.workErrors = { form: result.problem };
-          render();
-          document.querySelector("#work-form .error-banner").focus();
-          return;
-        }
-        newMedia.forEach((m, i) => {
-          const stored = result.added[i];
-          if (!stored) return;
-          URL.revokeObjectURL(m.src);
-          Object.assign(m, { slot: stored.slot, file: stored.file, src: stored.src });
-          delete m.upload;
-        });
-      }
-
-      const saved = {
-        title: draft.title,
-        tag: normalizeTag(draft.tag).tag,
-        description: draft.description,
-        media: draft.media.slice(0, MAX_MEDIA).map((m) => ({ ...m, alt: m.alt.trim() })),
-      };
-      if (isEditing) {
-        Object.assign(profile.works.find((w) => w.id === ui.editingWorkId), saved);
-        ui.notice = `“${saved.title}” was updated.`;
-      } else {
-        profile.works.unshift({ id: `w${Date.now().toString(36)}`, ...saved });
-        ui.notice = `“${saved.title}” was added to your portfolio.`;
-      }
-      resetWorkForm();
-      render();
-      document.getElementById("panel-title").focus();
-    },
-  },
-    el("h3", { id: "work-form-title", className: "form-box-title" }, isEditing ? "Edit work" : "Add a work"),
-    errors.form && el("p", { className: "error-banner", role: "alert", tabindex: "-1" }, errors.form),
-    el("div", { className: "form-grid" },
-      formField({ label: "Title", id: "work-title", name: "title", value: draft.title, error: errors.title }),
-      formField({
-        label: "Tag", id: "work-tag", name: "tag", value: draft.tag, error: errors.tag,
-        list: tagSuggestions(), placeholder: "e.g. painting", hint: "One word or short phrase.",
-      })
-    ),
-    formField({ label: "Description (optional)", id: "work-description", name: "description", value: draft.description, multiline: true, rows: "3" }),
-
-    el("fieldset", { className: "field upload-box" },
-      el("legend", { className: "caps-label" }, `Images and audio (${draft.media.length} of ${MAX_MEDIA})`),
-      draft.media.length > 0 && el("ul", { className: "upload-list" }, mediaRows),
-      roomLeft > 0
-        ? el("div", { className: "upload-drop" },
-            el("label", { for: "work-files", className: "btn btn-outline file-label" },
-              draft.media.length ? "Add more files" : "Choose images or audio", fileInput
-            ),
-            el("p", { id: "work-files-hint", className: "hint" },
-              `You can add ${plural(roomLeft, "more file")}. Images: JPG or PNG up to ${MAX_IMAGE_MB} MB. ` +
-              `Audio: MP3 up to ${MAX_AUDIO_MB} MB. Tracks play in the order shown.`
-            )
-          )
-        : el("p", { className: "hint" }, draft.media.length >= MAX_MEDIA
-            ? `This work has the maximum of ${MAX_MEDIA} files.`
-            : `Your portfolio is full (${MAX_SERVER_MEDIA} files in total). Remove a file from another work to add more here.`),
-      errors.media && el("p", { id: "work-media-error", className: "error" }, errors.media),
-      errors.upload && el("p", { className: "error", role: "alert" }, errors.upload)
-    ),
-
-    el("div", { className: "button-row" },
-      el("button", { type: "submit", className: "btn-solid btn-solid-blue" }, isEditing ? "Save changes" : "Add to portfolio"),
-      isEditing && el("button", {
-        type: "button",
-        className: "btn btn-outline",
-        onClick: () => { resetWorkForm(); render(); document.getElementById("work-title").focus(); },
-      }, "Cancel editing")
-    )
-  );
-
-  // ----- Existing works -----
-  const works = el("ul", { className: "my-listings" },
-    profile.works.map((work) => {
-      const confirming = ui.confirmDeleteWorkId === work.id;
-      return el("li", { className: "my-listing" },
-        el("div", { className: "my-work" },
-          mediaThumb(coverFor(work), "my-work-thumb"),
-          el("div", {},
-            el("p", { className: "my-listing-title" }, work.title),
-            el("p", { className: "my-listing-meta" }, `${work.tag} · ${mediaSummary(work.media)}`)
-          )
-        ),
-        confirming
-          ? el("div", { className: "confirm", role: "alert" },
-              el("p", {}, `Delete “${work.title}” and its images? This can’t be undone.`),
-              el("div", { className: "button-row" },
-                el("button", {
-                  type: "button",
-                  className: "btn btn-small btn-danger",
-                  onClick: async (e) => {
-                    const button = e.currentTarget;
-                    const removeSlots = work.media.filter((m) => m.file).map((m) => m.slot);
-                    if (removeSlots.length) {
-                      button.disabled = true;
-                      button.textContent = "Deleting…";
-                      let result;
-                      try {
-                        result = await saveMediaToServer(profile, { removeSlots });
-                      } catch (err) {
-                        result = { problem: err.message };
-                      }
-                      if (result.problem === "not-logged-in") { await serverLoggedOut(); return; }
-                      if (result.problem) {
-                        ui.confirmDeleteWorkId = null;
-                        ui.notice = `“${work.title}” couldn't be deleted: ${result.problem}`;
-                        render();
-                        document.getElementById("panel-title").focus();
-                        return;
-                      }
-                    }
-                    profile.works = profile.works.filter((w) => w.id !== work.id);
-                    if (ui.editingWorkId === work.id) resetWorkForm();
-                    ui.confirmDeleteWorkId = null;
-                    ui.notice = `“${work.title}” was deleted.`;
-                    render();
-                    document.getElementById("panel-title").focus();
-                  },
-                }, "Yes, delete"),
-                el("button", {
-                  type: "button",
-                  className: "btn btn-small btn-outline",
-                  onClick: () => { ui.confirmDeleteWorkId = null; render(); },
-                }, "Cancel")
-              )
-            )
-          : el("div", { className: "my-listing-actions" },
+  const firstImage = photoOf(profile);
+  const rows = media.map((m) => {
+    const confirming = ui.confirmRemoveSlot === m.slot;
+    const name = m.label || (isAudio(m) ? "Track" : "Image");
+    return el("li", { className: "my-listing" },
+      el("div", { className: "my-work" },
+        isAudio(m)
+          ? el("audio", { controls: true, preload: "metadata", src: m.src, className: "upload-audio", "aria-label": `Play ${name}` })
+          : mediaThumb(m, "my-work-thumb"),
+        el("div", {},
+          el("p", { className: "my-listing-title" }, name),
+          m === firstImage && el("p", { className: "my-listing-meta" }, isCreator ? "Profile picture" : "Shown on your profile")
+        )
+      ),
+      confirming
+        ? el("div", { className: "confirm", role: "alert" },
+            el("p", {}, `Remove ${name.toLowerCase()}? This can’t be undone.`),
+            el("div", { className: "button-row" },
               el("button", {
                 type: "button",
-                className: "btn-line",
-                "aria-label": `Edit ${work.title}`,
-                onClick: () => {
-                  ui.editingWorkId = work.id;
-                  ui.workDraft = { ...work, media: work.media.map((m) => ({ ...m })) };
-                  ui.workErrors = {};
-                  ui.confirmDeleteWorkId = null;
-                  render();
-                  document.getElementById("work-title").focus();
+                className: "btn btn-small btn-danger",
+                onClick: (e) => {
+                  e.currentTarget.disabled = true;
+                  e.currentTarget.textContent = "Removing…";
+                  save({ removeSlots: [m.slot] }, `${name} was removed.`);
                 },
-              }, "Edit"),
+              }, "Yes, remove"),
               el("button", {
                 type: "button",
-                className: "btn-line btn-line-danger",
-                "aria-label": `Delete ${work.title}`,
-                onClick: () => { ui.confirmDeleteWorkId = work.id; render(); },
-              }, "Delete")
+                className: "btn btn-small btn-outline",
+                onClick: () => { ui.confirmRemoveSlot = null; render(); },
+              }, "Cancel")
             )
-      );
-    })
-  );
+          )
+        : el("div", { className: "my-listing-actions" },
+            el("button", {
+              type: "button",
+              className: "btn-line btn-line-danger",
+              "aria-label": `Remove ${name}`,
+              onClick: () => { ui.confirmRemoveSlot = m.slot; render(); },
+            }, "Remove")
+          )
+    );
+  });
 
-  return el("div", {},
-    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Portfolio"),
+  return el("div", { className: "media-manager" },
+    el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, isCreator ? "Portfolio" : "Logo"),
     el("p", { className: "panel-sub" },
-      `Show your work: up to ${MAX_SERVER_MEDIA} images and audio tracks in total, saved on the server. ` +
-      "Titles, tags and descriptions are only kept in this browser for now, so after a refresh " +
-      "or on another computer your files show as “Image 1”, “Track 1” and so on."
+      isCreator
+        ? `Up to ${MAX_SERVER_MEDIA} images and audio tracks. Your first image is also your profile picture. ` +
+          "The server doesn't store titles or descriptions, so files are listed as “Image 1”, “Track 1” and so on."
+        : "Your logo appears on your profile and next to your job listings."
     ),
     noticeBanner(),
-    form,
-    el("h3", { className: "section-heading section-heading-yellow" }, `Your work (${profile.works.length}) · ${profile.works.reduce((n, w) => n + w.media.length, 0)} of ${MAX_SERVER_MEDIA} files used`),
-    profile.works.length === 0 ? el("p", { className: "muted-text" }, "Nothing in your portfolio yet.") : works
+    ui.mediaError && el("p", { className: "error-banner", role: "alert", tabindex: "-1" }, ui.mediaError),
+    el("div", { className: "field upload-box" },
+      roomLeft > 0
+        ? el("div", { className: "upload-drop" },
+            el("label", { for: "media-files", className: "btn btn-outline file-label" },
+              isCreator ? "Choose images or audio" : (firstImage ? "Choose a new logo" : "Choose a logo"), fileInput
+            ),
+            el("p", { id: "media-files-hint", className: "hint" },
+              isCreator
+                ? `You can add ${plural(roomLeft, "more file")}. Images: JPG or PNG up to ${MAX_IMAGE_MB} MB. ` +
+                  `Audio: MP3 up to ${MAX_AUDIO_MB} MB.`
+                : `JPG or PNG, up to ${MAX_IMAGE_MB} MB. A square image looks best.`
+            ),
+            status
+          )
+        : el("p", { className: "hint" }, `Your portfolio is full (${MAX_SERVER_MEDIA} files). Remove one to add another.`)
+    ),
+    isCreator && el("h3", { className: "section-heading section-heading-yellow" }, `Your files (${media.length} of ${MAX_SERVER_MEDIA})`),
+    media.length === 0
+      ? el("p", { className: "muted-text" }, isCreator ? "Nothing in your portfolio yet." : "No logo yet.")
+      : el("ul", { className: "my-listings" }, rows)
   );
 }
 
@@ -2795,14 +2278,11 @@ window.addEventListener("hashchange", () => {
     return;
   }
 
-  ui.openWorkId = null;
-  ui.editingWorkId = null;
-  ui.confirmDeleteWorkId = null;
+  ui.confirmRemoveSlot = null;
+  ui.mediaError = "";
   ui.profileErrors = {};
   ui.profileDraft = null;
   ui.passwordErrors = {};
-  ui.workDraft = null;
-  ui.workErrors = {};
   ui.confirmDeleteJobId = null;
   if (route.section) window.scrollTo(0, 0);
   render();
@@ -3012,10 +2492,9 @@ function loadPosterFromServer(id) {
     .then(({ kind, p }) => {
       if (findProfile(id)) return;
       const list = kind === "creators" ? creators : organizations;
-      const profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", ...p };
-      if (kind === "creators") Object.assign(profile, { available: false, works: [] });
-      else delete profile.tags;
-      mergeServerMedia(profile);
+      const profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", media: [], ...p };
+      if (kind !== "creators") delete profile.tags;
+      applyServerMedia(profile);
       list.push(profile);
       profileLoads[`${kind}/${id}`] = "done";
       if (getRoute().section === "jobs") render();
