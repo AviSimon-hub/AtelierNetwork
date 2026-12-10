@@ -5,6 +5,7 @@ const homePage = document.getElementById("homePage");
 const orgPage = document.getElementById("orgPage");
 const siteHeader = document.getElementById("siteHeader");
 const orgNavLink = document.querySelector('.main-nav a[data-nav="organizations"]');
+const searchTypeMenu = document.getElementById("orgSearchType");
 
 function showPage() {
     const onOrgs = window.location.hash === "#organizations";
@@ -12,6 +13,11 @@ function showPage() {
     orgPage.hidden = !onOrgs;
     siteHeader.classList.toggle("has-search", onOrgs);
     orgNavLink.classList.toggle("active", onOrgs);
+
+    // the organizations page header dropdown always starts on "organizations"
+    if (onOrgs) {
+        searchTypeMenu.value = "organizations";
+    }
     document.title = onOrgs ? "Organizations | Atelier Network" : "Atelier Network";
     window.scrollTo(0, 0);
 }
@@ -20,27 +26,23 @@ window.addEventListener("hashchange", showPage);
 
 const form = document.getElementById("searchForm");
 const results = document.getElementById("results");
+const homeSearchType = document.getElementById("homeSearchType");
 
 form.addEventListener("submit", function (event) {
     event.preventDefault();
 
     const keywords = document.getElementById("keywords").value.trim();
-    const types = [...document.querySelectorAll('input[name="type"]:checked')].map(box => box.value);
-    const tags = [...document.querySelectorAll('input[name="tag"]:checked')].map(box => box.value);
+    const type = homeSearchType.value;
 
-    if (types.length === 0) {
-        results.textContent = "Please choose at least one: creators, jobs, or organizations.";
-        return;
-    }
-    if (types.length === 1 && types[0] === "organizations") {
-        orgs.search(keywords, tags);
+    // "organizations" opens the organizations page with the keyword already searched
+    if (type === "organizations") {
+        orgs.search(keywords, []);
         window.location.hash = "#organizations";
         return;
     }
 
-    let message = "Searching " + types.join(", ");
+    let message = "Searching " + type;
     if (keywords) message += ' for "' + keywords + '"';
-    if (tags.length) message += " with tags: " + tags.join(", ");
     results.textContent = message + " ...";
 });
 //////// organization page
@@ -140,8 +142,8 @@ const orgs = (function () {
             const matchesGroup = state.group === "all" || org.filterGroup === state.group;
 
             return matchesKeyword && matchesTags && matchesFindTag && matchesGroup;
-});
-}
+        });
+    }
 
     function render() {
         const list = getFilteredOrgs();
@@ -207,7 +209,7 @@ const orgs = (function () {
             searchInput.value = keyword;
             syncDropdown();
             render();
-},
-};
+        },
+    };
 })();
 showPage();

@@ -1,18 +1,26 @@
 testcreator
-John Test
+Test Creator
 test@test.com
-testpassword
-testdescription
+
+add description...
 tags/
-tag1
-tag2
-tag3
-tag4
-tag5
+default_tag1
+default_tag2
+default_tag3
+default_tag4
+default_tag5
 /endtags
+jobs/
+seekingtesters
+
+
+/endjobs
+testlocation, testland
 media/
-testpfp.jpg
+test.jpg
 test.png
 test.mp3
 test.mp4
+
+
 /endmedia
