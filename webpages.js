@@ -11,8 +11,11 @@
 /* Server (370Server.cpp) routes that exist right now:
    GET  /api/hello -> { "message": "Hello from C++" }
    GET  /api/getprofilepublic/:type/:id -> one public profile (type "creators" or "orgs")
+   GET  /api/getmedia/:type/:id/:file   -> one uploaded media file
    GET  /api/getjobpublic/:id           -> one job listing
-   POST /api/createaccount, /api/login, /api/logout, /api/updateprofile -> accounts
+   POST /api/createaccount, /api/login, /api/logout -> accounts (JSON)
+   POST /api/updateprofile              -> save your profile (form data, not JSON)
+   POST /api/createjob, /api/deletejob  -> your job listings (JSON)
    POST /api/add   -> { "sum": ... }   (not used by the site) */
 
 
@@ -23,13 +26,7 @@
 // data.js — settings, sample data, and accounts.
 // Loaded FIRST. Everything here is shared by every page.
 
-/* Server (370Server.cpp) routes that exist right now:
-   GET  /api/hello -> { "message": "Hello from C++" }
-   GET  /api/getprofilepublic/:type/:id -> one public profile (type "creators" or "orgs")
-   GET  /api/getjobpublic/:id           -> one job listing
-   POST /api/createaccount, /api/login, /api/logout, /api/updateprofile -> accounts
-   POST /api/add   -> { "sum": ... }   (not used by the site)
- There are no "list everything" or upload routes yet, so this sample data lives in the
+/* There are no "list everything" routes yet, so this sample data lives in the
  browser and resets when the page is refreshed. */
 
 // ===================== Settings =====================
@@ -259,7 +256,7 @@ const organizations = [
      POST /api/createaccount  { type, name, email, password }      -> 201 { ok }
      POST /api/login          { type, id, password }               -> { ok, id }
      POST /api/logout                                              -> { ok }
-     POST /api/updateprofile  { name, description, tag0 ... tag4 } -> 201 { ok }
+     POST /api/updateprofile  form data: name, description, location, tag0 ... tag4 -> 201 { ok }
    "type" is "creators" or "orgs". The server hashes passwords; the browser never stores them.
 
    Your username (id) is your public name in lowercase letters and numbers only, the same
@@ -398,14 +395,35 @@ async function logOut() {
   ui.notice = "";
 }
 
-// Saves name, description and tags. Returns "" on success, or a message.
-async function saveProfileToServer({ name, about, tags }) {
+// Sends form data (FormData) to the server. Returns { ok, status, data }.
+// Don't set a Content-Type header here: the browser adds the right one by itself.
+async function postForm(path, formData) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { method: "POST", body: formData });
+  } catch {
+    throw new Error("Can't reach the server. Is 370Server running?");
+  }
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+// The server saves each profile field on its own line of a text file, so a line break
+// inside a field would break the file. Turn line breaks into spaces before sending.
+const oneLine = (text) => String(text || "").replace(/\s*[\r\n]+\s*/g, " ").trim();
+
+// Saves name, description, location and tags. Returns "" on success, or a message.
+async function saveProfileToServer({ name, about, location, tags }) {
   const padded = [...tags.slice(0, MAX_PROFILE_TAGS)];
   while (padded.length < MAX_PROFILE_TAGS) padded.push(""); // the server expects exactly 5
-  const body = { name, description: about };
-  padded.forEach((t, i) => { body[`tag${i}`] = t; });
 
-  const { ok, status, data } = await postJson("/api/updateprofile", body);
+  const body = new FormData();
+  body.append("name", oneLine(name));
+  body.append("description", oneLine(about));
+  body.append("location", oneLine(location)); // left out = the server would erase it
+  padded.forEach((t, i) => body.append(`tag${i}`, oneLine(t)));
+
+  const { ok, status, data } = await postForm("/api/updateprofile", body);
   if (ok) return "";
   if (/not logged in/i.test(data.error || "")) return "not-logged-in";
   return data.error || `The server couldn't save your profile (error ${status}).`;
@@ -967,13 +985,18 @@ async function fetchPublicProfile(type, id) {
   }
   const description = data.description === "add description..." ? "" : data.description; // new-account placeholder
 
-  return {
+  const profile = {
     // id comes from the address we asked for, not data.id, so a typo in the file can't mix up profiles
     name: data.name,
     contactEmail: data.email,
     about: description,
     tags,
   };
+  // Only use the server's location if it sent one ("no location" is the new-account placeholder)
+  if (typeof data.location === "string") {
+    profile.location = data.location === "no location" ? "" : data.location;
+  }
+  return profile;
 }
 
 // Remembers which profiles have been asked for: "loading", "done" or "failed"
@@ -1807,7 +1830,8 @@ function renderEditProfile(account, profile) {
         try {
           // Organizations don't edit tags here, so send the ones they already have
           const problem = await saveProfileToServer({
-            name: values.name, about: values.about, tags: isCreator ? extra.tags : profile.tags || [],
+            name: values.name, about: values.about, location: values.location,
+            tags: isCreator ? extra.tags : profile.tags || [],
           });
           if (problem === "not-logged-in") {
             await logOut();
@@ -1844,7 +1868,6 @@ function renderEditProfile(account, profile) {
     el("div", { className: "form-grid" },
       formField({
         label: "Location", id: "profile-location", name: "location", value: shown.location, placeholder: "City, State or Remote",
-        hint: "Saved in this browser only. The server doesn't store locations yet.",
       }),
       el("div", { className: "field" },
         el("span", { className: "caps-label" }, "Contact email"),

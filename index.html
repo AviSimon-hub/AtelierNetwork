@@ -10,106 +10,88 @@
 </head>
 <body>
 
-<!-- top header for the home page and organization page -->
+    <!-- top header for the home page and organization page -->
     <header class="site-header" id="siteHeader">
         <a href="#home" class="logo">
             <span class="logo-name">Atelier</span>
             <span class="logo-network">NETWORK</span>
         </a>
 
-<!-- displaying only the trh organizations -->
-<form class="org-header-search" id="orgSearchForm">
- <select id="orgSearchType" class="org-select" aria-label="Search in">
- <option value="organizations" selected>organizations</option>
-  <option value="creators">creators</option>
-     <option value="jobs">jobs</option>
-     </select>
-     <input type="text" id="orgSearchInput" class="org-search-input" placeholder="Search by keyword">
-       <select id="orgTagSelect" class="org-select org-tag-select" aria-label="Tag">
-     <option value="">all tags</option>
-    </select>
- <button type="submit" class="org-search-btn">SEARCH</button>
-    </form>
-     <nav class="main-nav">
-    <a href="#home" data-nav="creators">creators</a>
-   <a href="#organizations" data-nav="organizations">organizations</a>
-    <a href="#home" data-nav="jobs">jobs</a>
-    <a href="#home" data-nav="account">my account</a>
-   </nav>
-  </header>
+        <!-- displaying only the trh organizations -->
+        <form class="org-header-search" id="orgSearchForm">
+            <select id="orgSearchType" class="org-select" aria-label="Search in">
+                <option value="organizations" selected>organizations</option>
+                <option value="creators">creators</option>
+                <option value="jobs">jobs</option>
+            </select>
+            <input type="text" id="orgSearchInput" class="org-search-input" placeholder="Search by keyword">
+            <select id="orgTagSelect" class="org-select org-tag-select" aria-label="Tag">
+                <option value="">all tags</option>
+            </select>
+            <button type="submit" class="org-search-btn">SEARCH</button>
+        </form>
+        <nav class="main-nav">
+            <a href="#home" data-nav="creators">creators</a>
+            <a href="#organizations" data-nav="organizations">organizations</a>
+            <a href="#home" data-nav="jobs">jobs</a>
+            <a href="#home" data-nav="account">my account</a>
+        </nav>
+    </header>
 
-<!--home page -->
+    <!--home page -->
     <main id="homePage">
-  <section class="search-card">
-    <h1>Find creative work and the people who make it.</h1>
-     <form id="searchForm">
-  <label for="keywords" class="label">KEYWORDS</label>
-   <div class="search-row">
-    <input type="text" id="keywords" placeholder="name, skill, or location">
-      <button type="submit">SEARCH</button>
-      </div>
-
-                <div class="search-for">
-    <span class="label">SEARCH FOR</span>
-      <label class="pill"><input type="checkbox" name="type" value="creators" checked> creators</label>
-      <label class="pill"><input type="checkbox" name="type" value="jobs"> jobs</label>
-      <label class="pill"><input type="checkbox" name="type" value="organizations"> organizations</label>
-         </div>
-                <div class="tags">
-                    <p class="label">INCLUDE TAGS <small>(OPTIONAL)</small></p>
-                    <div class="tag-list">
-<label class="pill"><input type="checkbox" name="tag" value="art"> art</label>
-   <label class="pill"><input type="checkbox" name="tag" value="digital art"> digital art</label>
-     <label class="pill"><input type="checkbox" name="tag" value="drummer"> drummer</label>
-      <label class="pill"><input type="checkbox" name="tag" value="game developer"> game developer</label>
-   <label class="pill"><input type="checkbox" name="tag" value="game development"> game development</label>
-          <label class="pill"><input type="checkbox" name="tag" value="games"> games</label>
-     <label class="pill"><input type="checkbox" name="tag" value="music"> music</label>
-   <label class="pill"><input type="checkbox" name="tag" value="musician"> musician</label>
-  <label class="pill"><input type="checkbox" name="tag" value="producer"> producer</label>
-      <label class="pill"><input type="checkbox" name="tag" value="sound engineer"> sound engineer</label>
-          <label class="pill"><input type="checkbox" name="tag" value="traditional art"> traditional art</label>
-   <label class="pill"><input type="checkbox" name="tag" value="writing"> writing</label>
-          </div>
-       </div>
-    </form>
-     <p id="results"></p>
-   </section>
-  </main>
-
-<!--Rorganization page -->
-    <main class="org-page" id="orgPage" hidden>
-  <div class="org-breadcrumb">
- <a href="#home">home</a> <span>›</span> organizations
-      </div>
-  <div class="org-layout">
-     <aside class="org-sidebar">
-    <div class="org-sidebar-title">filter by tag</div>
-       <div class="org-find-tag">
-     <label for="orgFindTag">FIND A TAG</label>
-  <input type="text" id="orgFindTag" placeholder="try “music” or “photo”">
+        <section class="search-card">
+            <h1>Find creative work and the people who make it.</h1>
+            <form id="searchForm">
+                <label for="keywords" class="label">KEYWORDS</label>
+                <div class="search-row">
+                    <select id="homeSearchType" class="home-select" aria-label="Search in">
+                        <option value="creators" selected>creators</option>
+                        <option value="organizations">organizations</option>
+                        <option value="jobs">jobs</option>
+                    </select>
+                    <input type="text" id="keywords" placeholder="name, skill, or location">
+                    <button type="submit">SEARCH</button>
                 </div>
- <ul class="org-filter-list">
-        <li class="org-filter-item org-filter-all active" data-filter="all">all disciplines</li>
-    <li class="org-filter-item" data-filter="type">
-                        Organization type <span class="org-badge">1</span>
-       </li>
-   <li class="org-filter-item" data-filter="other">
-     Other <span class="org-badge">3</span>
-           </li>
-       </ul>
-    </aside>
+            </form>
+            <p id="results"></p>
+        </section>
+    </main>
 
-   <section class="org-results">
-        <div class="org-results-header">
-     <h1>organizations</h1>
-   <span class="org-results-count" id="orgResultsCount">0 results</span>
-          </div>
-      <div id="orgList"></div>
-    </section>
-   </div>
-  </main>
-<!-- creators, jobs, profiles and my account: webpages.js draws them in here -->
+    <!--Rorganization page -->
+    <main class="org-page" id="orgPage" hidden>
+        <div class="org-breadcrumb">
+            <a href="#home">home</a> <span>›</span> organizations
+        </div>
+        <div class="org-layout">
+            <aside class="org-sidebar">
+                <div class="org-sidebar-title">filter by tag</div>
+                <div class="org-find-tag">
+                    <label for="orgFindTag">FIND A TAG</label>
+                    <input type="text" id="orgFindTag" placeholder="try “music” or “photo”">
+                </div>
+                <ul class="org-filter-list">
+                    <li class="org-filter-item org-filter-all active" data-filter="all">all disciplines</li>
+                    <li class="org-filter-item" data-filter="type">
+                        Organization type <span class="org-badge">1</span>
+                    </li>
+                    <li class="org-filter-item" data-filter="other">
+                        Other <span class="org-badge">3</span>
+                    </li>
+                </ul>
+            </aside>
+
+            <section class="org-results">
+                <div class="org-results-header">
+                    <h1>organizations</h1>
+                    <span class="org-results-count" id="orgResultsCount">0 results</span>
+                </div>
+                <div id="orgList"></div>
+            </section>
+        </div>
+    </main>
+
+    <!-- creators, jobs, profiles and my account: webpages.js draws them in here -->
     <main id="app" class="page" tabindex="-1" hidden></main>
 
     <footer class="site-footer">
