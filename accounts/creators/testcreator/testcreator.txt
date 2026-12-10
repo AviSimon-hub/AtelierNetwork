@@ -16,3 +16,11 @@ seekingtesters
 
 /endjobs
 testlocation, testland
+media/
+test.jpg
+test.png
+test.mp3
+test.mp4
+
+
+/endmedia
