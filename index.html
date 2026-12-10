@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Atelier Network</title>
     <link rel="stylesheet" href="styling.css">
+    <!-- styles for webpages.js pages; loads after styling.css -->
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
@@ -88,8 +90,18 @@
             </section>
         </div>
     </main>
+
+    <!-- creators, jobs, profiles and my account: webpages.js draws them in here -->
+    <main id="app" class="page" tabindex="-1" hidden></main>
+
+    <footer class="site-footer">
+        <p>&copy; 2026 Atelier Network</p>
+        <!-- webpages.js checks the server (GET /api/hello) and shows the result here -->
+        <p id="server-status" class="server-status" role="status">Checking server…</p>
+    </footer>
+
     <script src="app.js"></script>
+    <!-- webpages.js must load AFTER app.js -->
+    <script src="webpages.js"></script>
 </body>
 </html>
-
-
