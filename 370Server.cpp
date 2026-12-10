@@ -81,7 +81,7 @@ int main()
 
     // GET endpoint
     svr.Get("/api/hello", [](const httplib::Request&, httplib::Response& res) {
-        json out = { {"message", "Hello from C++"} };
+        json out = { {"message", "Server Communication Confirmed"} };
         res.set_content(out.dump(), "application/json");
         });
 
@@ -130,6 +130,24 @@ int main()
             res.status = 400;
             res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
         }
+        });
+
+    svr.Get("/api/getids/:type", [](const httplib::Request& req, httplib::Response& res) {
+        std::string type = req.path_params.at("type");
+        std::string dir = (type == "jobs") ? "jobs/" : accountDir(type);
+        if (dir.empty()) {
+            res.status = 404;
+            res.set_content(json{ {"error", "unknown type"} }.dump(), "application/json");
+            return;
+        }
+
+        std::vector<std::string> ids;
+        std::error_code ec;   // a missing folder just gives an empty list
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            ids.push_back(entry.path().stem().string());   // stem() drops the extension
+        }
+
+        res.set_content(json{ {"ids", ids} }.dump(), "application/json");
         });
 
     svr.Get("/api/getmedia/:type/:id/:file", [](const httplib::Request& req, httplib::Response& res) {
