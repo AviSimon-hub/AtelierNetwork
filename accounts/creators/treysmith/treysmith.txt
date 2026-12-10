@@ -1,0 +1,26 @@
+treysmith
+Trey Smith
+treysmith555g@gmail.com
+
+My name is Trey. I am a multi-talented drummer, game developer, and music producer. My favorite genres are surf rock, psychedelic pop and new wave.
+tags/
+drummer
+game developer
+producer
+rock
+surf
+/endtags
+jobs/
+gameprogrammer
+
+
+/endjobs
+San Diego, CA
+media/
+m0_1796935055.jpg
+m1_1796935092.mp3
+m2_1796935177.png
+m3_1796935183.png
+m4_1796935209.png
+m5_1796935229.jpg
+/endmedia
