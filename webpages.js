@@ -29,9 +29,13 @@
 
 // ===================== Settings =====================
 
-/* Served by 370Server from ./public -> same site, use relative URLs.
-Opened straight from a file (file://) -> talk to the server directly (its CORS allows it). */
-const API_BASE = location.protocol === "file:" ? "http://localhost:8080" : "";
+/* Where 370Server is. If 370Server sent this page (http://localhost:8080), use relative URLs.
+Opened any other way -- straight from a file (file://), VS Code's Live Server (port 5500),
+or the VS Code debugger -- talk to the server directly on port 8080 (its CORS allows it). */
+const SERVER_PORT = "8080";
+const API_BASE = location.protocol.startsWith("http") && location.port === SERVER_PORT
+  ? ""
+  : `http://localhost:${SERVER_PORT}`;
 
 /* Tags are typed in by users. They're cleaned up (lowercase, extra spaces removed) so
 "Digital Art" and "digital  art" count as the same tag. Lists of tags in use are built
@@ -46,6 +50,7 @@ const LISTING_TYPES = {
 };
 
 const MAX_MEDIA = 6;                       // images + audio tracks per portfolio work
+const MAX_SERVER_MEDIA = 6;                // the server keeps 6 files per profile, across the WHOLE portfolio
 const MAX_IMAGE_MB = 5;                    // largest image file allowed
 const MAX_AUDIO_MB = 20;                   // largest audio file allowed
 // Only the file types 370Server accepts for media (.jpg .jpeg .png .mp3), so uploads
@@ -313,6 +318,78 @@ async function postWithFreshSession(path, body) {
   return result;
 }
 
+// ===================== Portfolio files on the server =====================
+// The server keeps up to 6 files per profile (images and MP3s) and nothing else about them.
+// Titles, tags, descriptions and alt text stay in this browser only, so:
+//   - files this browser already knows keep their title and description
+//   - files it doesn't know (after a refresh, or on another computer) each become a
+//     work called "Image 1", "Track 1"... with a note that no description was saved
+function mergeServerMedia(profile) {
+  if (!Array.isArray(profile.works) || !Array.isArray(profile.serverMedia)) return;
+  const onServer = new Map(profile.serverMedia.map((m) => [m.file, m]));
+
+  // Update or drop files this browser knows about
+  profile.works = profile.works.filter((work) => {
+    const hadServerFiles = work.media.some((m) => m.file);
+    work.media = work.media.filter((m) => !m.file || onServer.has(m.file));
+    work.media.forEach((m) => {
+      if (m.file) Object.assign(m, { slot: onServer.get(m.file).slot, src: onServer.get(m.file).src });
+    });
+    return !(hadServerFiles && work.media.length === 0); // all its files are gone
+  });
+
+  // Files no work holds yet: one work each
+  const known = new Set(profile.works.flatMap((w) => w.media.map((m) => m.file).filter(Boolean)));
+  let images = 0;
+  let tracks = 0;
+  profile.serverMedia.forEach((m) => {
+    if (known.has(m.file)) return;
+    const audio = m.kind === "audio";
+    const title = audio ? `Track ${++tracks}` : `Image ${++images}`;
+    profile.works.push({
+      id: `srv-${m.file}`,
+      title,
+      tag: "",
+      description: "",
+      media: [{
+        id: newMediaId(), kind: m.kind, src: m.src, slot: m.slot, file: m.file,
+        alt: `${title} from ${profile.name || "this creator"}'s portfolio. No description was saved.`,
+      }],
+    });
+  });
+}
+
+// Uploads new files and/or removes files (by slot) in one request.
+// The server's updateprofile route rewrites the whole profile, so the current name,
+// description, location and tags are sent along unchanged.
+// Returns { problem } on failure, or { added } = the new files' { slot, file, src } in upload order.
+async function saveMediaToServer(profile, { upload = [], removeSlots = [] }) {
+  const tags = [...(profile.tags || []).slice(0, MAX_PROFILE_TAGS)];
+  while (tags.length < MAX_PROFILE_TAGS) tags.push("");
+
+  const body = new FormData();
+  body.append("name", oneLine(profile.name));
+  body.append("description", oneLine(profile.about));
+  body.append("location", oneLine(profile.location));
+  tags.forEach((t, i) => body.append(`tag${i}`, oneLine(t)));
+  removeSlots.forEach((slot) => body.append(`deleteMedia${slot}`, "1"));
+  upload.forEach((file) => body.append("media", file, file.name));
+
+  const before = new Set((profile.serverMedia || []).map((m) => m.file));
+  const { ok, status, data } = await postForm("/api/updateprofile", body);
+  if (!ok) {
+    if (/not logged in/i.test(data.error || "")) return { problem: "not-logged-in" };
+    return { problem: data.error || `The server couldn't save your files (error ${status}).` };
+  }
+
+  // Ask the server what it now has. It puts uploads in the lowest free slots, in order,
+  // so the new files sorted by slot line up with the files we sent.
+  const fresh = await fetchPublicProfile("creators", profile.id);
+  profile.serverMedia = fresh.serverMedia;
+  const added = fresh.serverMedia.filter((m) => !before.has(m.file)).sort((a, b) => a.slot - b.slot);
+  return { added };
+}
+
 // Puts a profile from the server into the creators or organizations list
 function storeProfile(type, id, fromServer) {
   const list = type === "creator" ? creators : organizations;
@@ -323,6 +400,7 @@ function storeProfile(type, id, fromServer) {
     list.push(profile);
   }
   Object.assign(profile, fromServer);
+  mergeServerMedia(profile);
   profileLoads[`${type === "creator" ? "creators" : "organizations"}/${id}`] = "done";
   return profile;
 }
@@ -568,10 +646,10 @@ function avatarBox(creator, className) {
   return el("div", { className, style: { background: creator.color }, "aria-hidden": "true" }, initials(creator.name));
 }
 
-/* ----- Image uploads (front-end only) -----
-Server has no upload route yet, so images stay only in this browser tab (they reset on refresh).
+/* ----- Image and audio uploads -----
+Portfolio files are sent to the server when a work is saved (see saveMediaToServer).
+The profile photo still stays only in this browser tab (the server has nowhere to keep it).
 URL.createObjectURL gives the <img> a temporary address for the chosen file.
-Later: send the file to the server with fetch + FormData and store the URL it returns.
 Works out whether a file is an image or audio (by type, or by extension when the browser
 doesn't report a type), and checks its size. Returns { kind, error }. */
 function checkMediaFile(file, allowAudio = true) {
@@ -996,6 +1074,13 @@ async function fetchPublicProfile(type, id) {
   }
   // Ids of this person's job listings (the server keeps up to 3: job1..job3, "" = empty slot)
   profile.jobIds = [data.job1, data.job2, data.job3].filter((j) => typeof j === "string" && j.trim());
+  // Uploaded files: [{ slot, file, url }]. The server keeps only the files, no titles or descriptions.
+  profile.serverMedia = (Array.isArray(data.media) ? data.media : []).map((m) => ({
+    slot: m.slot,
+    file: m.file,
+    src: `${API_BASE}${m.url}`,
+    kind: /\.(mp3|mp4)$/i.test(m.file) ? "audio" : "image",
+  }));
   return profile;
 }
 
@@ -1024,6 +1109,7 @@ function loadProfileFromServer(kind, id) {
       }
       if (kind !== "creators") delete fromServer.tags; // organization pages don't show tags
       Object.assign(profile, fromServer);
+      mergeServerMedia(profile);
       profileLoads[key] = "done";
       // Their listings show on their profile page, so fetch those too
       loadJobsFromServer(profile.jobIds).then((added) => {
@@ -1963,12 +2049,20 @@ function renderPhotoUploader(profile, heading = "Profile photo") {
           "Choose photo", fileInput
         ),
         removeBtn,
-        el("p", { id: "photo-hint", className: "hint" }, `JPG or PNG, up to ${MAX_IMAGE_MB} MB. A square photo looks best.`),
+        el("p", { id: "photo-hint", className: "hint" }, `JPG or PNG, up to ${MAX_IMAGE_MB} MB. A square photo looks best. Saved in this browser only for now.`),
         status,
         error
       )
     )
   );
+}
+
+// The server logged us out (for example it restarted): send them to log in again
+async function serverLoggedOut() {
+  await logOut();
+  ui.authTab = "login";
+  ui.notice = "The server logged you out (it may have restarted). Please log in again.";
+  render();
 }
 
 // ----- Portfolio -----
@@ -2022,7 +2116,11 @@ function renderManagePortfolio(profile) {
   const draft = ui.workDraft;
   const errors = ui.workErrors;
   const isEditing = Boolean(ui.editingWorkId);
-  const roomLeft = MAX_MEDIA - draft.media.length;
+  // Files the rest of the portfolio already uses (the server's 6 are shared by every work)
+  const usedElsewhere = profile.works
+    .filter((w) => w.id !== ui.editingWorkId)
+    .reduce((n, w) => n + w.media.length, 0);
+  const roomLeft = Math.max(0, Math.min(MAX_MEDIA, MAX_SERVER_MEDIA - usedElsewhere) - draft.media.length);
 
   function resetWorkForm() {
     ui.editingWorkId = null;
@@ -2102,14 +2200,19 @@ function renderManagePortfolio(profile) {
       e.target.value = "";
       const problems = [];
       const added = [];
+      let room = roomLeft;
       for (const file of files) {
-        if (draft.media.length >= MAX_MEDIA) {
-          problems.push(`Only ${MAX_MEDIA} files are allowed per work, so some weren't added.`);
+        if (room <= 0) {
+          problems.push(
+            `Your portfolio can hold ${MAX_SERVER_MEDIA} files in total (and ${MAX_MEDIA} per work), so some weren't added.`
+          );
           break;
         }
         const { kind, error } = checkMediaFile(file);
         if (error) { problems.push(error); continue; }
-        const media = { id: newMediaId(), kind, src: URL.createObjectURL(file), alt: "" };
+        room--;
+        // upload = the chosen file, sent to the server when the work is saved
+        const media = { id: newMediaId(), kind, src: URL.createObjectURL(file), alt: "", upload: file };
         draft.media.push(media);
         added.push(media);
       }
@@ -2127,7 +2230,7 @@ function renderManagePortfolio(profile) {
     className: "job-form-box",
     noValidate: true,
     "aria-labelledby": "work-form-title",
-    onSubmit: (e) => {
+    onSubmit: async (e) => {
       e.preventDefault();
       syncWorkDraft();
       draft.title = draft.title.trim();
@@ -2141,6 +2244,38 @@ function renderManagePortfolio(profile) {
           : document.getElementById(first === "title" ? "work-title" : first);
         if (target) target.focus();
         return;
+      }
+
+      // Send new files to the server, and remove files taken out of this work
+      const oldWork = isEditing ? profile.works.find((w) => w.id === ui.editingWorkId) : null;
+      const keptFiles = new Set(draft.media.map((m) => m.file).filter(Boolean));
+      const removeSlots = oldWork
+        ? oldWork.media.filter((m) => m.file && !keptFiles.has(m.file)).map((m) => m.slot)
+        : [];
+      const newMedia = draft.media.filter((m) => m.upload);
+      if (newMedia.length || removeSlots.length) {
+        setBusy(form, true, "Saving…");
+        let result;
+        try {
+          result = await saveMediaToServer(profile, { upload: newMedia.map((m) => m.upload), removeSlots });
+        } catch (err) {
+          result = { problem: err.message };
+        }
+        setBusy(form, false);
+        if (result.problem === "not-logged-in") { await serverLoggedOut(); return; }
+        if (result.problem) {
+          ui.workErrors = { form: result.problem };
+          render();
+          document.querySelector("#work-form .error-banner").focus();
+          return;
+        }
+        newMedia.forEach((m, i) => {
+          const stored = result.added[i];
+          if (!stored) return;
+          URL.revokeObjectURL(m.src);
+          Object.assign(m, { slot: stored.slot, file: stored.file, src: stored.src });
+          delete m.upload;
+        });
       }
 
       const saved = {
@@ -2162,6 +2297,7 @@ function renderManagePortfolio(profile) {
     },
   },
     el("h3", { id: "work-form-title", className: "form-box-title" }, isEditing ? "Edit work" : "Add a work"),
+    errors.form && el("p", { className: "error-banner", role: "alert", tabindex: "-1" }, errors.form),
     el("div", { className: "form-grid" },
       formField({ label: "Title", id: "work-title", name: "title", value: draft.title, error: errors.title }),
       formField({
@@ -2184,7 +2320,9 @@ function renderManagePortfolio(profile) {
               `Audio: MP3 up to ${MAX_AUDIO_MB} MB. Tracks play in the order shown.`
             )
           )
-        : el("p", { className: "hint" }, `This work has the maximum of ${MAX_MEDIA} files.`),
+        : el("p", { className: "hint" }, draft.media.length >= MAX_MEDIA
+            ? `This work has the maximum of ${MAX_MEDIA} files.`
+            : `Your portfolio is full (${MAX_SERVER_MEDIA} files in total). Remove a file from another work to add more here.`),
       errors.media && el("p", { id: "work-media-error", className: "error" }, errors.media),
       errors.upload && el("p", { className: "error", role: "alert" }, errors.upload)
     ),
@@ -2218,7 +2356,27 @@ function renderManagePortfolio(profile) {
                 el("button", {
                   type: "button",
                   className: "btn btn-small btn-danger",
-                  onClick: () => {
+                  onClick: async (e) => {
+                    const button = e.currentTarget;
+                    const removeSlots = work.media.filter((m) => m.file).map((m) => m.slot);
+                    if (removeSlots.length) {
+                      button.disabled = true;
+                      button.textContent = "Deleting…";
+                      let result;
+                      try {
+                        result = await saveMediaToServer(profile, { removeSlots });
+                      } catch (err) {
+                        result = { problem: err.message };
+                      }
+                      if (result.problem === "not-logged-in") { await serverLoggedOut(); return; }
+                      if (result.problem) {
+                        ui.confirmDeleteWorkId = null;
+                        ui.notice = `“${work.title}” couldn't be deleted: ${result.problem}`;
+                        render();
+                        document.getElementById("panel-title").focus();
+                        return;
+                      }
+                    }
                     profile.works = profile.works.filter((w) => w.id !== work.id);
                     if (ui.editingWorkId === work.id) resetWorkForm();
                     ui.confirmDeleteWorkId = null;
@@ -2262,12 +2420,13 @@ function renderManagePortfolio(profile) {
   return el("div", {},
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Portfolio"),
     el("p", { className: "panel-sub" },
-      `Show your work. Each piece can have up to ${MAX_MEDIA} images and audio tracks. ` +
-      "Work is saved in this browser only until the server can store uploads."
+      `Show your work: up to ${MAX_SERVER_MEDIA} images and audio tracks in total, saved on the server. ` +
+      "Titles, tags and descriptions are only kept in this browser for now, so after a refresh " +
+      "or on another computer your files show as “Image 1”, “Track 1” and so on."
     ),
     noticeBanner(),
     form,
-    el("h3", { className: "section-heading section-heading-yellow" }, `Your work (${profile.works.length})`),
+    el("h3", { className: "section-heading section-heading-yellow" }, `Your work (${profile.works.length}) · ${profile.works.reduce((n, w) => n + w.media.length, 0)} of ${MAX_SERVER_MEDIA} files used`),
     profile.works.length === 0 ? el("p", { className: "muted-text" }, "Nothing in your portfolio yet.") : works
   );
 }
@@ -2297,14 +2456,6 @@ function renderManageJobs(profile) {
     ui.editingJobId = null;
     ui.jobDraft = { ...EMPTY_JOB, tags: [] };
     ui.jobErrors = {};
-  }
-
-  // The server logged us out (for example it restarted): send them to log in again
-  async function serverLoggedOut() {
-    await logOut();
-    ui.authTab = "login";
-    ui.notice = "The server logged you out (it may have restarted). Please log in again.";
-    render();
   }
 
   const form = el("form", {
@@ -2864,6 +3015,7 @@ function loadPosterFromServer(id) {
       const profile = { id, color: AVATAR_COLORS[list.length % AVATAR_COLORS.length], location: "", ...p };
       if (kind === "creators") Object.assign(profile, { available: false, works: [] });
       else delete profile.tags;
+      mergeServerMedia(profile);
       list.push(profile);
       profileLoads[`${kind}/${id}`] = "done";
       if (getRoute().section === "jobs") render();
