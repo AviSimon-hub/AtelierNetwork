@@ -29,9 +29,13 @@
 
 // ===================== Settings =====================
 
-/* Served by 370Server from ./public -> same site, use relative URLs.
-Opened straight from a file (file://) -> talk to the server directly (its CORS allows it). */
-const API_BASE = location.protocol === "file:" ? "http://localhost:8080" : "";
+/* Where 370Server is. If 370Server sent this page (http://localhost:8080), use relative URLs.
+Opened any other way -- straight from a file (file://), VS Code's Live Server (port 5500),
+or the VS Code debugger -- talk to the server directly on port 8080 (its CORS allows it). */
+const SERVER_PORT = "8080";
+const API_BASE = location.protocol.startsWith("http") && location.port === SERVER_PORT
+  ? ""
+  : `http://localhost:${SERVER_PORT}`;
 
 /* Tags are typed in by users. They're cleaned up (lowercase, extra spaces removed) so
 "Digital Art" and "digital  art" count as the same tag. Lists of tags in use are built
