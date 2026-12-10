@@ -11,6 +11,7 @@
    GET  /api/getprofilepublic/:type/:id -> one public profile (type "creators" or "orgs")
    GET  /api/getmedia/:type/:id/:file   -> one uploaded media file
    GET  /api/getjobpublic/:id           -> one job listing
+   GET  /api/getids/:type               -> { ids: [...] } every id ("creators", "orgs" or "jobs")
    POST /api/createaccount, /api/login, /api/logout -> accounts (JSON)
    POST /api/updateprofile              -> save your profile (form data, not JSON)
    POST /api/createjob, /api/deletejob  -> your job listings (JSON)
@@ -60,10 +61,9 @@ const MIN_PASSWORD = 8;
 const AVATAR_COLORS = ["#7442b8", "#0a86c4", "#e8481c", "#4f7f00", "#8a5a44", "#6d597a"];
 
 // ===================== Profiles and jobs =====================
-/* Everything here comes from the server (370Server). These lists start empty and fill up
-as profiles and jobs are loaded: your own account when you log in, a profile when you open
-its page, a poster's profile when you open their job. The server has no "list everything"
-route yet, so search only covers what this page has loaded. */
+/* Everything here comes from the server (370Server). These lists start empty. Opening the
+creators or jobs page asks the server for every id (GET /api/getids/:type), then loads each
+profile or job (see loadAllFromServer). Your own account loads when you log in. */
 
 // Creators (account type "creator"). Each has a public page at #/creators/:id
 const creators = [];
@@ -730,6 +730,7 @@ function searchCreators() {
 }
 
 function renderCreatorSearchPage() {
+  loadAllFromServer("creators");
   const found = searchCreators();
 
   // Sidebar: "find a tag" box narrows the tag list without redrawing the whole page
@@ -791,6 +792,7 @@ function renderCreatorSearchPage() {
 
   const results = el("section", { className: "results", "aria-labelledby": "results-title" },
     resultsBar("creators", plural(found.length, "result")),
+    listStatus("creators"),
     searchNote,
     found.length === 0
       ? el("p", { className: "no-results" }, "No creators match your search.")
@@ -873,6 +875,63 @@ const profileLoads = {};
 // Starts loading a profile once. When the answer arrives, the server's details are saved
 // into the creators or organizations list and the page is drawn again.
 //   kind: "creators" or "organizations" (the site's page names)
+// ===================== Loading every creator / job (GET /api/getids/:type) =====================
+const listLoads = {};          // "creators" / "jobs" -> { state: "loading" | "done" | "failed", at: time }
+const LIST_REFRESH_MS = 15000; // ask again at most every 15 seconds, so new accounts show up
+
+async function fetchIds(type) {
+  const res = await fetch(`${API_BASE}/api/getids/${type}`);
+  if (!res.ok) throw new Error(`getids/${type} returned ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data.ids) ? data.ids.filter((id) => typeof id === "string" && id) : [];
+}
+
+// kind: "creators" or "jobs". Loads everything the server has, then redraws that page.
+function loadAllFromServer(kind) {
+  const last = listLoads[kind];
+  if (last && (last.state === "loading" || Date.now() - last.at < LIST_REFRESH_MS)) return;
+  listLoads[kind] = { state: "loading", at: Date.now() };
+
+  fetchIds(kind)
+    .then(async (ids) => {
+      const onServer = new Set(ids);
+      if (kind === "creators") {
+        // Forget creators that no longer exist, then load the new ones
+        for (let i = creators.length - 1; i >= 0; i--) {
+          if (!onServer.has(creators[i].id)) creators.splice(i, 1);
+        }
+        await Promise.all(ids.filter((id) => !creators.some((c) => c.id === id)).map((id) =>
+          fetchPublicProfile("creators", id)
+            .then((p) => storeProfile("creator", id, p))
+            .catch((err) => console.warn(`Couldn't load creator "${id}":`, err))
+        ));
+      } else {
+        jobs = jobs.filter((j) => onServer.has(j.id)); // drop removed listings
+        await loadJobsFromServer(ids);
+        jobs.forEach((j) => loadPosterFromServer(j.postedBy)); // poster names and logos
+      }
+      listLoads[kind] = { state: "done", at: Date.now() };
+    })
+    .catch((err) => {
+      console.warn(`Couldn't get the list of ${kind} from the server:`, err);
+      listLoads[kind] = { state: "failed", at: Date.now() };
+    })
+    .finally(() => {
+      if (getRoute().section === kind) render();
+    });
+}
+
+// One line under the results count while the list is loading or if it failed
+function listStatus(kind) {
+  const state = listLoads[kind] && listLoads[kind].state;
+  if (state === "loading") return el("p", { className: "muted-text", role: "status" }, `Loading ${kind} from the server…`);
+  if (state === "failed") {
+    return el("p", { className: "error-banner", role: "alert" },
+      `Couldn't load ${kind} from the server. Is 370Server running?`);
+  }
+  return null;
+}
+
 function loadProfileFromServer(kind, id) {
   const key = `${kind}/${id}`;
   if (profileLoads[key]) return; // already asked
@@ -1147,6 +1206,7 @@ function filterJobs() {
 }
 
 function renderJobsPage() {
+  loadAllFromServer("jobs");
   const found = filterJobs();
   const locations = [...new Set(jobs.map((j) => j.location))].sort();
   const usedTags = tagsInUse("jobs");
@@ -1215,6 +1275,7 @@ function renderJobsPage() {
 
   const results = el("section", { className: "results", "aria-labelledby": "results-title" },
     resultsBar("jobs", plural(found.length, "result"), postButton),
+    listStatus("jobs"),
     found.length === 0
       ? el("p", { className: "no-results" }, "No jobs match these filters.")
       : el("ul", { className: "job-list" }, found.map(renderJobRow))
