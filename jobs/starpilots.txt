@@ -1,0 +1,13 @@
+starpilots
+hiring
+Star Pilots
+Rebel Alliance
+rebelalliance
+1000 credits/month
+Depends
+Looking for pilots to fly X-Wings, Y-Wings, and B-Wings.
+tags/
+pilot
+
+
+/endtags
