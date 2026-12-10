@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <cctype>
+#include <ctime>
 #include <sodium.h>
 #include "User.h"
 
@@ -48,11 +49,24 @@ static std::string accountDir(const std::string& type) {
     return "";
 }
 
+// Returns the lowercase extension if the file is an allowed media type, otherwise "".
+static std::string mediaExt(const std::string& name) {
+    auto dot = name.rfind('.');
+    if (dot == std::string::npos) return "";
+    std::string ext = name.substr(dot);
+    for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    bool ok = (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".mp3" || ext == ".mp4");
+    return ok ? ext : "";
+}
+
+static const size_t MAX_MEDIA_BYTES = 20 * 1024 * 1024;   // per file
 
 int main()
 {
     if (sodium_init() < 0) return 1;
     httplib::Server svr;
+    svr.set_payload_max_length(6 * MAX_MEDIA_BYTES + 1024 * 1024);   // 6 media slots per request
+
 
     svr.set_default_headers({
         {"Access-Control-Allow-Origin", "*"},
@@ -84,6 +98,14 @@ int main()
             
             auto filelines = readFileLines(fileloc);
 
+            json media = json::array();
+            for (int i = 0; i < 6; i++) {
+                const std::string& f = filelines.at(19 + i);
+                if (!mediaExt(f).empty() && fs::exists(fs::path(fileloc).parent_path() / f))
+                    media.push_back({ {"slot", i}, {"file", f}, {"url", "/api/getmedia/" + type + "/" + id + "/" + f} });
+            }
+
+
             json out = {
                 {"id", filelines.at(0)},
                 {"name", filelines.at(1)},
@@ -98,6 +120,7 @@ int main()
                 {"job2", filelines.at(14)},
                 {"job3", filelines.at(15)},
                 {"location", filelines.at(17)},
+                {"media", media},
             };
             res.set_content(out.dump(), "application/json");
         }
@@ -108,6 +131,24 @@ int main()
             res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
         }
         });
+
+    svr.Get("/api/getmedia/:type/:id/:file", [](const httplib::Request& req, httplib::Response& res) {
+        std::string dir = accountDir(req.path_params.at("type"));
+        std::string id = req.path_params.at("id");
+        std::string file = req.path_params.at("file");
+        if (dir.empty() || mediaExt(file).empty()) { res.status = 404; return; }
+
+        auto lines = readFileLines(dir + id + "/" + id + ".txt");
+        bool listed = false;
+        for (size_t i = 19; i < 25 && i < lines.size(); i++) {
+            if (lines[i] == file) listed = true;
+        }
+        if (!listed) { res.status = 404; return; }
+
+        res.set_header("X-Content-Type-Options", "nosniff");
+        res.set_file_content(dir + id + "/" + file);
+        });
+
 
     svr.Get("/api/getjobpublic/:id", [](const httplib::Request& req, httplib::Response& res) {
         try {
@@ -169,8 +210,9 @@ int main()
                 std::string defDesc = "add description...";
                 std::string defTags[5] = { "default_tag0",  "default_tag1" , "default_tag2", "default_tag3", "default_tag4" };
                 std::string tempJobs[3] = { "", "", "" };
+                std::string tempMedia[6] = { "", "", "", "", "", ""};
                 std::string defLocation = "no location";
-                currentUser.initUser(type, id, name, email, defDesc, defTags, tempJobs, defLocation);
+                currentUser.initUser(type, id, name, email, defDesc, defTags, tempJobs, defLocation, tempMedia);
 
                 std::ofstream out(profileFile);
                 out << id << "\n"
@@ -190,7 +232,15 @@ int main()
                     << "\n"
                     << "\n"
                     << "/endjobs\n"
-                    << defLocation << "\n";
+                    << defLocation << "\n"
+                    << "media/\n"
+                    << "\n"
+                    << "\n"
+                    << "\n"
+                    << "\n"
+                    << "\n"
+                    << "\n"
+                    << "/endmedia\n";
 
                 isLoggedIn = true;
 
@@ -243,7 +293,7 @@ int main()
 
                 // Layout (0-based): 0 id, 1 name, 2 email, 3 blank, 4 description,
                 // 5 "tags/", 6-10 tags, 11 "/endtags"
-                if (lines.size() < 18) {
+                if (lines.size() < 26) {
                     res.status = 500;
                     res.set_content(json{ {"error", "profile file missing or malformed"} }.dump(), "application/json");
                     return;
@@ -258,8 +308,12 @@ int main()
                 for (int i = 0; i < 3; ++i)
                     jobs[i] = lines[13 + i];
 
+                std::string media[6];
+                for (int i = 0; i < 6; ++i)
+                    media[i] = lines[19 + i];
+
                 // 3. Load it into the global user
-                currentUser.initUser(type, lines[0], lines[1], lines[2], lines[4], tags, jobs, lines[17]);
+                currentUser.initUser(type, lines[0], lines[1], lines[2], lines[4], tags, jobs, lines[17], media);
 
                 // 4. Set login flag
                 isLoggedIn = true;
@@ -329,31 +383,58 @@ int main()
     svr.Post("/api/updateprofile", [](const httplib::Request& req, httplib::Response& res) {
         if (isLoggedIn) {
             try {
-                json in = json::parse(req.body);
-                std::string name = in.at("name").get<std::string>();
-                std::string description = in.at("description").get<std::string>();
-                
+                if (!req.is_multipart_form_data()) {
+                    res.status = 400;
+                    res.set_content(json{ {"error", "expected multipart/form-data"} }.dump(), "application/json");
+                    return;
+                }
+                auto field = [&req](const std::string& k) { return req.form.get_field(k); };
+
+                std::string name = field("name");
+                std::string description = field("description");
+                std::string location = field("location");
                 std::string tags[5];
+                for (int i = 0; i < 5; i++) tags[i] = field("tag" + std::to_string(i));
 
-                tags[0] = in.at("tag0").get<std::string>();
-                tags[1] = in.at("tag1").get<std::string>();
-                tags[2] = in.at("tag2").get<std::string>();
-                tags[3] = in.at("tag3").get<std::string>();
-                tags[4] = in.at("tag4").get<std::string>();
-
-                std::string location = in.at("location").get<std::string>();
-
-                std::string fileloc = accountDir(currentUser.getType());
+                // check everything first so a bad request changes nothing
+                auto files = req.form.get_files("media");
+                size_t freeSlots = 0;
+                for (int i = 0; i < 6; i++) {
+                    if (!currentUser.checkMediaActive(i) || field("deleteMedia" + std::to_string(i)) == "1") freeSlots++;
+                }
+                if (files.size() > freeSlots) {
+                    res.status = 400;
+                    res.set_content(json{ {"error", "No Available Media Slots"} }.dump(), "application/json");
+                    return;
+                }
+                for (const auto& f : files) {
+                    if (mediaExt(f.filename).empty() || f.content.empty() || f.content.size() > MAX_MEDIA_BYTES) {
+                        res.status = 400;
+                        res.set_content(json{ {"error", "only .jpg, .jpeg, .png, .mp3, .mp4 files up to 20 MB"} }.dump(), "application/json");
+                        return;
+                    }
+                }
 
                 std::string id = currentUser.getId();
-                fileloc = fileloc.append(id);
-                fileloc = fileloc.append("/");
-                fileloc = fileloc.append(id);
-                fileloc = fileloc.append(".txt");
+                fs::path folder = fs::path(accountDir(currentUser.getType())) / id;
+
+                for (int i = 0; i < 6; i++) {   // 1. free flagged slots
+                    if (currentUser.checkMediaActive(i) && field("deleteMedia" + std::to_string(i)) == "1") {
+                        fs::remove(folder / currentUser.getMedia(i));
+                        currentUser.addMedia("", i);
+                    }
+                }
+                for (const auto& f : files) {   // 2. uploads take the first empty slots
+                    int slot = 0;
+                    while (currentUser.checkMediaActive(slot)) slot++;
+                    std::string stored = "m" + std::to_string(slot) + "_" + std::to_string(std::time(nullptr)) + mediaExt(f.filename);
+                    std::ofstream(folder / stored, std::ios::binary).write(f.content.data(), f.content.size());
+                    currentUser.addMedia(stored, slot);
+                }
 
                 currentUser.updateProfile(name, description, tags, location);
 
-                std::ofstream out(fileloc);
+                std::ofstream out(folder / (id + ".txt"));
                 out << id << "\n"
                     << name << "\n"
                     << currentUser.getEmail() << "\n"
@@ -371,14 +452,13 @@ int main()
                     << currentUser.getJob(1) << "\n"
                     << currentUser.getJob(2) << "\n"
                     << "/endjobs\n"
-                    << location << "\n";
+                    << location << "\n"
+                    << "media/\n";
+                for (int i = 0; i < 6; i++) out << currentUser.getMedia(i) << "\n";
+                out << "/endmedia\n";
 
                 res.status = 201;
                 res.set_content(json{ {"ok", true} }.dump(), "application/json");
-            }
-            catch (const json::exception& e) {
-                res.status = 400;
-                res.set_content(json{ {"error", e.what()} }.dump(), "application/json");
             }
             catch (const std::exception& e) {
                 res.status = 500;
@@ -389,6 +469,7 @@ int main()
             res.status = 400;
             res.set_content(json{ {"error", "Not Logged In"} }.dump(), "application/json");
         }
+
         });
 
     svr.Post("/api/createjob", [](const httplib::Request& req, httplib::Response& res) {
@@ -444,7 +525,10 @@ int main()
                             << currentUser.getJob(1) << "\n"
                             << currentUser.getJob(2) << "\n"
                             << "/endjobs\n"
-                            << currentUser.getLocation() << "\n";
+                            << currentUser.getLocation() << "\n"
+                            << "media/\n";
+                        for (int m = 0; m < 6; m++) out << currentUser.getMedia(m) << "\n";
+                        out << "/endmedia\n";
                         //end of ts
 
                         break;
@@ -559,7 +643,10 @@ int main()
                             << currentUser.getJob(1) << "\n"
                             << currentUser.getJob(2) << "\n"
                             << "/endjobs\n"
-                            << currentUser.getLocation() << "\n";
+                            << currentUser.getLocation() << "\n"
+                            << "media/\n";
+                        for (int m = 0; m < 6; m++) out << currentUser.getMedia(m) << "\n";
+                        out << "/endmedia\n";
                         //end of ts
 
                         break;
