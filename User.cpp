@@ -5,7 +5,7 @@ User::User() {
 
 }
 
-void User::initUser(string newType, string newId, string newName, string newEmail, string newDescription, string newTags[5], string newJobs[3], string newLocation) {
+void User::initUser(string newType, string newId, string newName, string newEmail, string newDescription, string newTags[5], string newJobs[3], string newLocation, string newMedia[6]) {
 	type = newType;
 	id = newId;
 	name = newName;
@@ -29,6 +29,16 @@ void User::initUser(string newType, string newId, string newName, string newEmai
 		}
 	}
 
+	for (int i = 0; i < 6; i++) {
+		media[i] = newMedia[i];
+		if (media[i] == "") {
+			currentMedia[i] = 0;
+		}
+		else {
+			currentMedia[i] = 1;
+		}
+	}
+
 	location = newLocation;
 }
 
@@ -45,13 +55,13 @@ void User::updateProfile(string newName, string newDescription, string newTags[5
 	location = newLocation;
 }
 
-void User::getProfile(string storedId, string storedName, string storedEmail, string storedDescription, string storedTags[5], string storedJobs[3], string storedLocation) {
+void User::getProfile(string storedId, string storedName, string storedEmail, string storedDescription, string storedTags[5], string storedJobs[3], string storedLocation, string storedMedia[6]) {
 
 }
 
 void User::addJob(string newJob, int jobSlot) {
 	jobs[jobSlot] = newJob;
-	currentJobs[jobSlot] = true;
+	currentJobs[jobSlot] = !newJob.empty();   // empty string frees the slot
 }
 
 string User::getId() {
@@ -88,4 +98,17 @@ string User::getLocation() {
 
 bool User::checkJobActive(int jobNum) {
 	return currentJobs[jobNum];
+}
+
+string User::getMedia(int mediaNum) {
+	return media[mediaNum];
+}
+
+bool User::checkMediaActive(int mediaNum) {
+	return currentMedia[mediaNum];
+}
+
+void User::addMedia(string newMedia, int mediaSlot) {
+	media[mediaSlot] = newMedia;
+	currentMedia[mediaSlot] = !newMedia.empty();   // empty string frees the slot
 }
