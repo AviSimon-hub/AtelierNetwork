@@ -1,5 +1,3 @@
-// webpages.js — the whole Atelier Network front end in one file.
-
 /* Sections, in order (search for the "=====" lines to jump between them):
    DATA      settings, sample data, accounts
    HELPERS   page state (ui), el(), tags, form helpers
@@ -39,6 +37,7 @@ const API_BASE = location.protocol === "file:" ? "http://localhost:8080" : "";
 "Digital Art" and "digital  art" count as the same tag. Lists of tags in use are built
 from the data (see tagsInUse() in helpers.js). */
 const MAX_JOB_TAGS = 3;
+const MAX_SERVER_JOBS = 3;                 // the server keeps 3 listings per account
 const MAX_TAG_LENGTH = 30;
 
 const LISTING_TYPES = {
@@ -49,13 +48,12 @@ const LISTING_TYPES = {
 const MAX_MEDIA = 6;                       // images + audio tracks per portfolio work
 const MAX_IMAGE_MB = 5;                    // largest image file allowed
 const MAX_AUDIO_MB = 20;                   // largest audio file allowed
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
-const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "gif", "webp"];
-const AUDIO_TYPES = [
-  "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/ogg",
-  "audio/mp4", "audio/x-m4a", "audio/aac", "audio/flac", "audio/x-flac", "audio/webm",
-];
-const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "aac", "flac", "webm"];
+// Only the file types 370Server accepts for media (.jpg .jpeg .png .mp3), so uploads
+// that work here will still work once they're sent to the server.
+const IMAGE_TYPES = ["image/jpeg", "image/png"];
+const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png"];
+const AUDIO_TYPES = ["audio/mpeg", "audio/mp3"];
+const AUDIO_EXTENSIONS = ["mp3"];
 const MAX_PROFILE_TAGS = 5;
 const MIN_PASSWORD = 8;
 const AVATAR_COLORS = ["#7442b8", "#0a86c4", "#e8481c", "#4f7f00", "#8a5a44", "#6d597a"];
@@ -241,7 +239,6 @@ let jobs = [
     tags: ["writing"], contactEmail: "hana@example.com", postedOn: "2026-11-02",
   },
 ];
-let nextJobId = 100;
 
 // Organizations (account type "organization"). Each has a public page at #/organizations/:id
 const organizations = [
@@ -334,6 +331,7 @@ function storeProfile(type, id, fromServer) {
 async function startSession(type, id) {
   const fromServer = await fetchPublicProfile(serverTypeFor(type), id);
   const profile = storeProfile(type, id, fromServer);
+  await loadJobsFromServer(profile.jobIds); // your listings, for Manage jobs
   currentUserId = id;
   currentAccountInfo = { type, profileId: id, email: profile.contactEmail };
   rememberLogin(type, id);
@@ -592,8 +590,8 @@ function checkMediaFile(file, allowAudio = true) {
   }
   return {
     error: allowAudio
-      ? `“${file.name}” isn't a supported image (JPG, PNG, GIF, WebP) or audio file (MP3, WAV, OGG, M4A, FLAC).`
-      : `“${file.name}” isn't a JPG, PNG, GIF or WebP image.`,
+      ? `“${file.name}” isn't a JPG or PNG image or an MP3 audio file.`
+      : `“${file.name}” isn't a JPG or PNG image.`,
   };
 }
 
@@ -996,6 +994,8 @@ async function fetchPublicProfile(type, id) {
   if (typeof data.location === "string") {
     profile.location = data.location === "no location" ? "" : data.location;
   }
+  // Ids of this person's job listings (the server keeps up to 3: job1..job3, "" = empty slot)
+  profile.jobIds = [data.job1, data.job2, data.job3].filter((j) => typeof j === "string" && j.trim());
   return profile;
 }
 
@@ -1025,6 +1025,11 @@ function loadProfileFromServer(kind, id) {
       if (kind !== "creators") delete fromServer.tags; // organization pages don't show tags
       Object.assign(profile, fromServer);
       profileLoads[key] = "done";
+      // Their listings show on their profile page, so fetch those too
+      loadJobsFromServer(profile.jobIds).then((added) => {
+        const r = getRoute();
+        if (added && r.section === kind && r.id === id) render();
+      });
     })
     .catch((err) => {
       console.warn(`Couldn't load ${kind} "${id}" from the server:`, err);
@@ -1958,7 +1963,7 @@ function renderPhotoUploader(profile, heading = "Profile photo") {
           "Choose photo", fileInput
         ),
         removeBtn,
-        el("p", { id: "photo-hint", className: "hint" }, `JPG, PNG, GIF or WebP, up to ${MAX_IMAGE_MB} MB. A square photo looks best.`),
+        el("p", { id: "photo-hint", className: "hint" }, `JPG or PNG, up to ${MAX_IMAGE_MB} MB. A square photo looks best.`),
         status,
         error
       )
@@ -2175,8 +2180,8 @@ function renderManagePortfolio(profile) {
               draft.media.length ? "Add more files" : "Choose images or audio", fileInput
             ),
             el("p", { id: "work-files-hint", className: "hint" },
-              `You can add ${plural(roomLeft, "more file")}. Images: JPG, PNG, GIF or WebP up to ${MAX_IMAGE_MB} MB. ` +
-              `Audio: MP3, WAV, OGG, M4A or FLAC up to ${MAX_AUDIO_MB} MB. Tracks play in the order shown.`
+              `You can add ${plural(roomLeft, "more file")}. Images: JPG or PNG up to ${MAX_IMAGE_MB} MB. ` +
+              `Audio: MP3 up to ${MAX_AUDIO_MB} MB. Tracks play in the order shown.`
             )
           )
         : el("p", { className: "hint" }, `This work has the maximum of ${MAX_MEDIA} files.`),
@@ -2294,11 +2299,19 @@ function renderManageJobs(profile) {
     ui.jobErrors = {};
   }
 
+  // The server logged us out (for example it restarted): send them to log in again
+  async function serverLoggedOut() {
+    await logOut();
+    ui.authTab = "login";
+    ui.notice = "The server logged you out (it may have restarted). Please log in again.";
+    render();
+  }
+
   const form = el("form", {
     className: "job-form-box",
     noValidate: true,
     "aria-labelledby": "job-form-title",
-    onSubmit: (e) => {
+    onSubmit: async (e) => {
       e.preventDefault();
       addPendingTags(form);
       const data = new FormData(form);
@@ -2313,31 +2326,62 @@ function renderManageJobs(profile) {
       ui.jobDraft = values;
       ui.jobErrors = validateJob(values);
 
+      const oldJob = isEditing ? jobs.find((j) => j.id === ui.editingJobId) : null;
+      const newId = jobIdFromTitle(values.title);
+      if (!ui.jobErrors.title && !newId) {
+        ui.jobErrors.title = "The title needs at least one letter or number.";
+      }
+      if (!isEditing && myJobs.length >= MAX_SERVER_JOBS) {
+        ui.jobErrors.form = `You can have up to ${MAX_SERVER_JOBS} listings at a time. Remove one first.`;
+      }
+
+      if (Object.keys(ui.jobErrors).length === 0) {
+        setBusy(form, true, "Saving…");
+        try {
+          // The listing's id comes from its title, so a title someone else used can't be reused
+          if ((!oldJob || oldJob.id !== newId) && await jobIdTaken(newId)) {
+            ui.jobErrors.title = "A listing with this title already exists. Change the title a little.";
+          } else {
+            // There's no "edit" route, so editing = remove the old listing, then post the new one
+            let problem = oldJob ? await deleteJobOnServer(oldJob.id) : "";
+            if (!problem) {
+              problem = await createJobOnServer(values);
+              if (problem && oldJob) await createJobOnServer(oldJob); // put the old one back
+            }
+            if (problem === "not-logged-in") { await serverLoggedOut(); return; }
+            if (problem) ui.jobErrors.form = problem;
+          }
+        } catch (err) {
+          ui.jobErrors.form = err.message;
+        }
+        setBusy(form, false);
+      }
+
       if (Object.keys(ui.jobErrors).length > 0) {
         render();
-        focusFirstError(ui.jobErrors, (k) => `job-${k}`); // "tags" -> #job-tags
+        if (ui.jobErrors.form) document.querySelector(".job-form-box .error-banner").focus();
+        else focusFirstError(ui.jobErrors, (k) => `job-${k}`); // "tags" -> #job-tags
         return;
       }
 
-      if (isEditing) {
-        Object.assign(jobs.find((j) => j.id === ui.editingJobId), values); // keeps id, postedBy, postedOn
-        ui.notice = `“${values.title}” was updated.`;
-      } else {
-        jobs.push({
-          ...values,
-          id: `j${nextJobId++}`,
-          postedBy: profile.id,
-          postedByName: profile.name,
-          contactEmail: profile.contactEmail,
-          postedOn: new Date().toLocaleDateString("en-CA"), // YYYY-MM-DD
-        });
-        ui.notice = `“${values.title}” is now live on the jobs page.`;
-      }
+      const saved = {
+        ...values,
+        id: newId,
+        postedBy: profile.id,
+        postedByName: profile.name,
+        contactEmail: profile.contactEmail,
+        postedOn: oldJob ? oldJob.postedOn : new Date().toLocaleDateString("en-CA"), // YYYY-MM-DD
+      };
+      jobs = jobs.filter((j) => j.id !== newId && (!oldJob || j.id !== oldJob.id));
+      jobs.push(saved);
+      profile.jobIds = myJobs.map((j) => j.id).filter((id) => !oldJob || id !== oldJob.id).concat(newId);
+      ui.notice = oldJob ? `“${values.title}” was updated.` : `“${values.title}” is now live on the jobs page.`;
       resetForm();
       render();
       document.getElementById("panel-title").focus();
     },
   },
+    errors.form && el("p", { className: "error-banner", role: "alert", tabindex: "-1" }, errors.form),
     el("h3", { id: "job-form-title", className: "visually-hidden" }, isEditing ? "Edit listing" : "New listing"),
     isEditing && el("p", { className: "editing-note" }, "Editing: ", el("strong", {}, draft.title || "listing")),
     el("div", { className: "form-grid" },
@@ -2349,7 +2393,10 @@ function renderManageJobs(profile) {
           )
         )
       ),
-      formField({ label: "Title", id: "job-title", name: "title", value: draft.title, error: errors.title })
+      formField({
+        label: "Title", id: "job-title", name: "title", value: draft.title, error: errors.title,
+        hint: isEditing ? "Changing the title also changes the listing's web address." : undefined,
+      })
     ),
     el("div", { className: "form-grid" },
       formField({ label: "Location", id: "job-location", name: "location", value: draft.location, error: errors.location, placeholder: "City, State or Remote" }),
@@ -2382,11 +2429,26 @@ function renderManageJobs(profile) {
                 el("button", {
                   type: "button",
                   className: "btn btn-small btn-danger",
-                  onClick: () => {
-                    jobs = jobs.filter((j) => j.id !== job.id);
-                    if (ui.editingJobId === job.id) resetForm();
+                  onClick: async (e) => {
+                    const button = e.currentTarget;
+                    button.disabled = true;
+                    button.textContent = "Removing…";
+                    let problem;
+                    try {
+                      problem = await deleteJobOnServer(job.id);
+                    } catch (err) {
+                      problem = err.message;
+                    }
+                    if (problem === "not-logged-in") { await serverLoggedOut(); return; }
                     ui.confirmDeleteJobId = null;
-                    ui.notice = `“${job.title}” was removed.`;
+                    if (problem) {
+                      ui.notice = `“${job.title}” couldn't be removed: ${problem}`;
+                    } else {
+                      jobs = jobs.filter((j) => j.id !== job.id);
+                      profile.jobIds = (profile.jobIds || []).filter((id) => id !== job.id);
+                      if (ui.editingJobId === job.id) resetForm();
+                      ui.notice = `“${job.title}” was removed.`;
+                    }
                     render();
                     document.getElementById("panel-title").focus();
                   },
@@ -2427,11 +2489,11 @@ function renderManageJobs(profile) {
     el("h2", { id: "panel-title", className: "panel-title", tabindex: "-1" }, "Manage jobs"),
     el("p", { className: "panel-sub" },
       "Publish an opportunity on the jobs page, or update one you've posted. " +
-      "Listings are saved in this browser only until the server can store them."
+      `You can have up to ${MAX_SERVER_JOBS} listings at a time.`
     ),
     noticeBanner(),
     form,
-    el("h3", { className: "section-heading section-heading-orange" }, `Your listings (${myJobs.length})`),
+    el("h3", { className: "section-heading section-heading-orange" }, `Your listings (${myJobs.length} of ${MAX_SERVER_JOBS})`),
     myJobs.length === 0 ? el("p", { className: "muted-text" }, "You haven't posted any listings yet.") : listings
   );
 }
@@ -2618,17 +2680,18 @@ function setupSharedHeaderSearch() {
   }, true); // "true" = runs before app.js's own listener on the form
 }
 
-// Home page search (app.js): when creators or jobs are ticked, show those results.
-// app.js still handles "organizations only" itself.
+// Home page search (app.js's form): creators or jobs open this file's results pages.
+// app.js still handles organizations itself.
+// The home page has one "search in" dropdown (id="homeSearchType"): creators, organizations or jobs.
 function setupHomeSearch() {
   const homeForm = document.getElementById("searchForm");
   if (!homeForm) return;
   homeForm.addEventListener("submit", () => {
-    const types = [...homeForm.querySelectorAll('input[name="type"]:checked')].map((b) => b.value);
-    const tags = [...homeForm.querySelectorAll('input[name="tag"]:checked')].map((b) => b.value);
+    const typeSelect = document.getElementById("homeSearchType");
+    const target = typeSelect ? typeSelect.value : "";
+    if (target !== "creators" && target !== "jobs") return; // app.js handles organizations
     const keyword = document.getElementById("keywords").value.trim();
-    const target = types.includes("creators") ? "creators" : types.includes("jobs") ? "jobs" : null;
-    if (target) openResults(target, keyword, tags);
+    openResults(target, keyword, []); // the home page has no tag choices
   });
 }
 
@@ -2706,6 +2769,67 @@ async function fetchPublicJob(id) {
     contactEmail: "",
     postedOn: "", // the job file doesn't have a date yet
   };
+}
+
+// Loads several jobs (skipping ones already here) and waits for them.
+// Resolves to how many were added. A job that can't be loaded is skipped.
+async function loadJobsFromServer(ids = []) {
+  const missing = ids.filter((id) => id && !jobs.some((j) => j.id === id));
+  const results = await Promise.all(missing.map((id) =>
+    fetchPublicJob(id).then((job) => {
+      if (!jobs.some((j) => j.id === id)) jobs.push(job);
+      jobLoads[id] = "done";
+      return 1;
+    }).catch((err) => {
+      console.warn(`Couldn't load job "${id}" from the server:`, err);
+      return 0;
+    })
+  ));
+  return results.reduce((a, b) => a + b, 0);
+}
+
+// The server names a job's file after its title: ASCII letters and digits, lowercase.
+// "Seeking Testers!" -> "seekingtesters". Same rule as createjob in 370Server.cpp.
+function jobIdFromTitle(title) {
+  return String(title).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+// Is this job id already used on the server? (true / false)
+async function jobIdTaken(id) {
+  try {
+    await fetchPublicJob(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Sends one listing to the server. Returns "" on success, or a message.
+async function createJobOnServer(values) {
+  const tags = [...values.tags.slice(0, MAX_JOB_TAGS)];
+  while (tags.length < MAX_JOB_TAGS) tags.push(""); // the server expects tag0..tag2
+  const body = {
+    type: values.listingType,               // "hiring" or "for-hire"
+    header: oneLine(values.title),
+    compensation: oneLine(values.pay),
+    location: oneLine(values.location),
+    description: oneLine(values.description),
+  };
+  tags.forEach((t, i) => { body[`tag${i}`] = oneLine(t); });
+  const { ok, status, data } = await postJson("/api/createjob", body);
+  if (ok) return "";
+  if (/not logged in/i.test(data.error || "")) return "not-logged-in";
+  if (/no available job slots/i.test(data.error || "")) return `You can have up to ${MAX_SERVER_JOBS} listings at a time. Remove one first.`;
+  return data.error || `The server couldn't save the listing (error ${status}).`;
+}
+
+// Removes one listing from the server. Returns "" on success (or if it was already gone), or a message.
+async function deleteJobOnServer(jobId) {
+  const { ok, status, data } = await postJson("/api/deletejob", { jobId });
+  if (ok) return "";
+  if (/not logged in/i.test(data.error || "")) return "not-logged-in";
+  if (/missing/i.test(data.error || "")) return ""; // the file is already gone
+  return data.error || `The server couldn't remove the listing (error ${status}).`;
 }
 
 function loadJobFromServer(id) {
