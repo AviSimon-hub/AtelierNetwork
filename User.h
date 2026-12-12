@@ -5,6 +5,7 @@ using namespace std;
 
 class User {
 private:
+	//paramaters for user
 	string type;
 	string id;
 	string name;
