@@ -1,0 +1,702 @@
+/* home page */
+
+[hidden] {
+    display: none !important;
+}
+
+
+
+.site-header:not(.has-search) .org-header-search {
+    display: none;
+}
+
+
+
+body {
+    margin: 0;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    background: white;
+    color: black;
+}
+
+
+
+.site-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: stretch;
+    background: #1b1b1b;
+    padding: 0 8%;
+    height: 80px;
+    border-bottom: 6px solid #3b8ed8;
+}
+
+
+
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-decoration: none;
+}
+
+
+
+.logo-name {
+    position: relative;
+    color: white;
+    font-size: 40px;
+    font-weight: 300;
+    letter-spacing: -1px;
+}
+
+
+
+    .logo-name::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -8px;
+        height: 5px;
+        background: linear-gradient(to right, #3b8ed8 0 25%, #7cb32b 25% 50%, #d9402b 50% 75%, #6a3fb5 75% 100%);
+    }
+
+
+
+.logo-network {
+    color: #ccc;
+    font-size: 14px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    margin-top: 12px;
+}
+
+
+
+.main-nav {
+    display: flex;
+}
+
+
+
+    .main-nav a {
+        display: flex;
+        align-items: center;
+        padding: 0 16px;
+        color: #ccc;
+        font-size: 16px;
+        white-space: nowrap;
+        text-decoration: none;
+        border-left: 1px solid #333;
+    }
+
+
+
+        .main-nav a:hover {
+            color: #fff;
+            background: #2a2a2a;
+        }
+
+
+
+main {
+    display: flex;
+    justify-content: center;
+    padding: 120px 20px;
+}
+
+
+
+.search-card {
+    width: 100%;
+    max-width: 1000px;
+    background: white;
+    border-left: 10px solid #7cb32b;
+    box-shadow: 14px 14px 0 #3b8ed8;
+    padding: 50px 60px;
+}
+
+
+
+h1 {
+    font-size: 64px;
+    font-weight: 300;
+    line-height: 1.1;
+    letter-spacing: -1px;
+    margin: 0 0 40px;
+}
+
+
+
+.label {
+    display: block;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    color: #444;
+    margin: 0 0 10px;
+}
+
+
+
+    .label small {
+        font-size: 11px;
+        font-weight: normal;
+        letter-spacing: 1px;
+    }
+
+/* for home page search */
+
+.search-row {
+    display: flex;
+    margin-bottom: 30px;
+}
+
+
+
+    .search-row .home-select {
+        padding: 0 14px;
+        font-size: 16px;
+        color: #333;
+        border: 2px solid #bbb;
+        border-right: 1px solid #ccc;
+        background: #e2e0db;
+        cursor: pointer;
+    }
+
+
+
+    .search-row input {
+        flex: 1;
+        padding: 16px 18px;
+        font-size: 18px;
+        border: 2px solid #bbb;
+        border-right: none;
+        background: #f7f6f3;
+    }
+
+
+
+    .search-row button {
+        background: #d9402b;
+        color: #fff;
+        border: none;
+        padding: 0 45px;
+        font-size: 16px;
+        font-weight: bold;
+        letter-spacing: 1.5px;
+        cursor: pointer;
+    }
+
+
+
+        .search-row button:hover {
+            background: #b8321f;
+        }
+
+
+
+#results {
+    margin-top: 25px;
+    font-size: 16px;
+}
+
+
+
+@media (max-width: 800px) {
+
+    .site-header {
+        flex-direction: column;
+        height: auto;
+        padding: 15px 20px;
+    }
+
+
+
+    .main-nav a {
+        padding: 10px 12px;
+        border: none;
+    }
+
+
+
+    .search-card {
+        padding: 30px 25px;
+    }
+
+
+
+    h1 {
+        font-size: 38px;
+    }
+}
+
+/* organization page */
+
+.main-nav a.active {
+    background: #7cb32b;
+    color: #fff;
+}
+
+
+
+.org-header-search {
+    display: flex;
+    align-self: center;
+    flex: 1;
+    max-width: 620px;
+    height: 42px;
+    margin: 0 24px;
+    background: #fff;
+}
+
+/* organization search*/
+
+.org-select {
+    border: none;
+    border-right: 1px solid #ddd;
+    padding: 0 10px;
+    font-size: 13px;
+    color: #444;
+    background: #f3f3f3;
+    min-width: 115px;
+    cursor: pointer;
+}
+
+
+
+.org-tag-select {
+    border-left: 1px solid #ddd;
+    min-width: 120px;
+}
+
+
+
+.org-search-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    padding: 0 12px;
+    font-size: 13px;
+    outline: none;
+}
+
+
+
+.org-search-btn {
+    background: #d9402b;
+    color: #fff;
+    border: none;
+    padding: 0 16px;
+    font-weight: bold;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+}
+
+
+
+    .org-search-btn:hover {
+        background: #b8321f;
+    }
+
+
+
+main.org-page {
+    display: block;
+    padding: 18px 8% 60px;
+}
+
+
+
+.org-breadcrumb {
+    font-size: 13px;
+    color: #555;
+    margin-bottom: 18px;
+}
+
+
+
+    .org-breadcrumb a {
+        color: #2d5b8a;
+        text-decoration: none;
+    }
+
+
+
+        .org-breadcrumb a:hover {
+            text-decoration: underline;
+        }
+
+
+
+    .org-breadcrumb span {
+        margin: 0 2px;
+        font-size: 11px;
+    }
+
+
+
+.org-layout {
+    display: flex;
+    gap: 26px;
+    align-items: flex-start;
+}
+
+
+
+.org-sidebar {
+    width: 236px;
+    flex-shrink: 0;
+}
+
+
+
+.org-sidebar-title {
+    background: #7cb32b;
+    color: #fff;
+    font-size: 20px;
+    padding: 20px 16px;
+}
+
+
+
+.org-find-tag {
+    background: #dfe1de;
+    padding: 18px 15px;
+}
+
+
+
+    .org-find-tag label {
+        display: block;
+        font-size: 10px;
+        font-weight: bold;
+        color: #333;
+        margin-bottom: 7px;
+    }
+
+
+
+    .org-find-tag input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border: 2px solid #ccc;
+        font-size: 12px;
+        outline: none;
+        background: #fff;
+    }
+
+
+
+        .org-find-tag input:focus {
+            border-color: #7cb32b;
+        }
+
+
+
+.org-results {
+    flex: 1;
+}
+
+
+
+.org-results-header {
+    background: #111;
+    color: #fff;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 24px 22px;
+}
+
+
+
+    .org-results-header h1 {
+        font-size: 28px;
+        font-weight: 400;
+        line-height: normal;
+        letter-spacing: 0;
+        margin: 0;
+    }
+
+
+
+.org-results-count {
+    font-size: 13px;
+}
+
+
+
+.org-card {
+    display: flex;
+    gap: 32px;
+    padding: 18px 20px 24px;
+    background: #efefee;
+    border-bottom: 2px solid #e0e2df;
+}
+
+
+
+    .org-card:nth-child(even) {
+        background: #f4f4f3;
+    }
+
+
+
+.org-logo {
+    width: 90px;
+    height: 90px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+
+
+    .org-logo img {
+        max-width: 110px;
+        max-height: 110px;
+        object-fit: contain;
+    }
+
+
+
+    .org-logo.org-initials {
+        background: #e3dfe8;
+        border: 1px solid #999;
+        font-family: Georgia, "Times New Roman", serif;
+        font-weight: bold;
+        font-size: 26px;
+        color: #222;
+    }
+
+
+
+.org-info h2 {
+    font-size: 19px;
+    font-weight: 400;
+    color: #2d5b8a;
+    margin: 0 0 10px;
+}
+
+
+
+    .org-info h2 a {
+        color: #2d5b8a;
+        text-decoration: none;
+    }
+
+
+
+        .org-info h2 a:hover {
+            text-decoration: underline;
+        }
+
+
+
+.org-meta {
+    font-size: 13px;
+    color: #555;
+    margin: 0 0 10px;
+}
+
+
+
+.org-desc {
+    font-size: 14px;
+    margin: 0 0 14px;
+}
+
+/* email contact line on each organization card */
+
+.org-contact {
+    font-size: 13px;
+    color: #555;
+    margin: 0 0 14px;
+}
+
+
+
+    .org-contact a {
+        color: #2d5b8a;
+    }
+
+
+
+.org-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+
+
+/* tags on cards are <button>s, so reset the default button look */
+
+.org-tag {
+    border: none;
+    font-family: inherit;
+    background: #d6e3ea;
+    color: #2d5b8a;
+    font-size: 12px;
+    padding: 7px 10px;
+    cursor: pointer;
+}
+
+
+
+    .org-tag:hover {
+        background: #c5d7e1;
+    }
+
+
+
+    .org-tag:focus-visible {
+        outline: 2px solid #2d5b8a;
+        outline-offset: 2px;
+    }
+
+
+
+    .org-tag.is-active {
+        background: #2d5b8a;
+        color: #fff;
+    }
+
+
+
+/* tag list in the sidebar */
+
+.org-tag-list {
+    list-style: none;
+    margin: 0;
+    padding: 6px 0;
+    background: #efefee;
+}
+
+
+
+.org-tag-option {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 15px;
+    border: none;
+    background: none;
+    font-family: inherit;
+    font-size: 13px;
+    color: #2d5b8a;
+    text-align: left;
+    cursor: pointer;
+}
+
+
+
+    .org-tag-option:hover {
+        background: #e3e5e2;
+    }
+
+
+
+    .org-tag-option:focus-visible {
+        outline: 2px solid #2d5b8a;
+        outline-offset: -2px;
+    }
+
+
+
+    .org-tag-option[aria-pressed="true"] {
+        background: #7cb32b;
+        color: #fff;
+        font-weight: bold;
+    }
+
+
+
+.org-tag-count {
+    color: #777;
+    font-size: 12px;
+    font-weight: normal;
+}
+
+
+
+.org-tag-option[aria-pressed="true"] .org-tag-count {
+    color: #fff;
+}
+
+
+
+.org-tag-empty {
+    padding: 12px 15px;
+    font-size: 13px;
+    color: #666;
+}
+
+
+
+.org-no-results {
+    padding: 30px 20px;
+    background: #efefee;
+    color: #666;
+    font-size: 14px;
+}
+
+
+
+@media (max-width: 1200px) {
+
+    .site-header.has-search {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 12px 4%;
+        row-gap: 12px;
+    }
+
+
+
+        .site-header.has-search .main-nav a {
+            padding: 10px 14px;
+        }
+
+
+
+    .org-header-search {
+        order: 3;
+        flex-basis: 100%;
+        max-width: none;
+        margin: 0;
+    }
+}
+
+
+
+@media (max-width: 800px) {
+
+    main.org-page {
+        padding: 16px;
+    }
+
+
+
+    .org-layout {
+        flex-direction: column;
+    }
+
+
+
+    .org-sidebar {
+        width: 100%;
+    }
+
+
+
+    .org-card {
+        gap: 18px;
+    }
+}
