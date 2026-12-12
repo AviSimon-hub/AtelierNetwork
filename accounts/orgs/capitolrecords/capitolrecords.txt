@@ -1,0 +1,26 @@
+capitolrecords
+Capitol Records
+capitol@example.com
+
+Big record label from Hollywood
+tags/
+
+
+
+
+
+/endtags
+jobs/
+
+
+
+/endjobs
+Hollywood, CA
+media/
+m0_1796936012.jpg
+
+
+
+
+
+/endmedia

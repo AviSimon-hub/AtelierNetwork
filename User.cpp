@@ -5,6 +5,7 @@ User::User() {
 
 }
 
+//fills user information from main
 void User::initUser(string newType, string newId, string newName, string newEmail, string newDescription, string newTags[5], string newJobs[3], string newLocation, string newMedia[6]) {
 	type = newType;
 	id = newId;
@@ -46,6 +47,7 @@ User::~User() {
 
 }
 
+//changes name, description, tags, and location
 void User::updateProfile(string newName, string newDescription, string newTags[5], string newLocation) {
 	name = newName;
 	description = newDescription;
@@ -55,15 +57,18 @@ void User::updateProfile(string newName, string newDescription, string newTags[5
 	location = newLocation;
 }
 
+//unused
 void User::getProfile(string storedId, string storedName, string storedEmail, string storedDescription, string storedTags[5], string storedJobs[3], string storedLocation, string storedMedia[6]) {
 
 }
 
+//adds a job to an empty slot
 void User::addJob(string newJob, int jobSlot) {
 	jobs[jobSlot] = newJob;
 	currentJobs[jobSlot] = !newJob.empty();   // empty string frees the slot
 }
 
+//getters
 string User::getId() {
 	return id;
 }
@@ -108,6 +113,7 @@ bool User::checkMediaActive(int mediaNum) {
 	return currentMedia[mediaNum];
 }
 
+//adds a media filename to an open slot
 void User::addMedia(string newMedia, int mediaSlot) {
 	media[mediaSlot] = newMedia;
 	currentMedia[mediaSlot] = !newMedia.empty();   // empty string frees the slot
